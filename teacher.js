@@ -11,7 +11,7 @@
   try { Object.assign(T, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* 처음 */ }
   let demo = null, tab = T.api ? "result" : "setup", showLv = true, flip = false, msg = "";
   const save = () => { if (demo) return; try { localStorage.setItem(KEY, JSON.stringify(T)); } catch { alert("이 브라우저에 저장할 수 없습니다. 비공개 창인지 확인해 주세요."); } };
-  const blankK = () => ({ roster: [], avoid: [], speak: {}, override: {}, manual: [], choose: {}, move: {},
+  const blankK = () => ({ roster: [], avoid: [], speak: {}, said: {}, ai: {}, override: {}, manual: [], choose: {}, move: {},
     cfg: { mode: "cut", top: 90, hi: 75, mid: 50, pTop: 20, pHi: 30, pLo: 20 },
     opt: { sex: true }, room: null, seats: {}, lock: [] });
   const fill = k => { const b = blankK(); Object.keys(b).forEach(p => { if (k[p] === undefined) k[p] = b[p]; }); k.cfg = { ...b.cfg, ...k.cfg }; k.cfg.top = Math.max(k.cfg.top, k.cfg.hi); return k; };
@@ -357,13 +357,23 @@
     app.innerHTML = `<section class="panel"><h2>${G()}학년 말하기 채점</h2><ol class="steps">${items.map((it, j) => `<li><b>말하기 ${j + 1}. ${esc(it.skill)}</b> <span class="muted">[${it.std}]</span><br>${esc(it.q)}${it.pic ? " " + it.pic : ""} ${it.text ? `<span class="en">“${esc(it.text)}”</span>` : ""}${it.say ? ` 🔊 <span class="en">${esc(it.say.join(" "))}</span>` : ""}
         <br><span class="muted">예시 답: <span class="en">${esc(it.model)}</span></span><table class="rub"><tbody>${[3, 2, 1, 0].map(v => `<tr><th>${v}점</th><td class="wrap">${esc(it.rub[3 - v])}</td></tr>`).join("")}</tbody></table></li>`).join("")}</ol>
       <p class="muted">발음이 원어민 같은지가 아니라 뜻이 전달되는지를 봅니다. 한 문항씩 세로로 채점하면 기준이 흔들리지 않습니다.</p></section>
+      ${st.length ? `<section class="panel"><h2>AI 점수 제안 (선택)</h2><p>말하기 2, 3의 ‘들린 말’ 칸에 학생이 한 말을 짧게 적으면 AI가 위 기준표로 점수를 제안합니다. <b>제안은 결과에 반영되지 않으니</b> 확인하고 점수를 직접 눌러 주세요. 말하기 1은 발음과 억양을 들어야 해서 제안하지 않습니다.</p>
+        <p class="gap row"><button class="main" id="aiGo" ${demo || !T.api ? "disabled" : ""}>적은 답 AI 제안 받기</button><span id="am" role="status">${demo ? "예시에서는 AI를 부르지 않습니다." : T.api ? "" : "구글 시트를 연결해야 쓸 수 있습니다."}</span></p>
+        <details class="gap"><summary>처음 한 번 준비와 주의할 점</summary><ol class="steps"><li>학교의 AI 활용·개인정보 기준과 Gemini API 최신 약관을 먼저 확인합니다. 학생이 한 말도 학생 자료입니다. 무료 사용은 입력 내용이 제품 개선에 쓰일 수 있어 맞지 않습니다.</li>
+          <li>Google AI Studio에서 결제가 연결된 프로젝트의 API 키를 만듭니다.</li><li>연결한 시트의 Apps Script에서 <b>프로젝트 설정 → 스크립트 속성</b>에 이름 <code>GEMINI_KEY</code>, 값에 키를 넣습니다. 키를 이 화면이나 깃허브에 적지 마세요.</li>
+          <li>전에 연결한 시트라면 ‘준비’ 탭에서 수집 코드를 다시 복사해 붙여넣고, setup을 실행해 권한을 허용한 뒤 새 버전으로 배포합니다.</li></ol>
+          <p class="small muted">보내는 것: 문항, 채점 기준, 적은 글. 보내지 않는 것: 녹음, 학년·반·번호. 이름은 가린 뒤 선생님이 확인하고 보냅니다.</p></details></section>` : ""}
       ${st.length ? `<section class="panel"><h2>학생별 점수 <span class="small muted">녹음 제출 ${has}명 · 채점할 학생 ${left}명</span></h2><p id="vm" role="status" class="err"></p><div class="scroll"><table class="sp"><thead><tr><th class="n">번호</th><th>이름</th>${items.map((it, j) => `<th>말하기 ${j + 1}. ${esc(it.skill)}</th>`).join("")}</tr></thead><tbody>
         ${st.map(s => `<tr><td class="n">${s.no}</td><td>${esc(s.name)}</td>${items.map((_, j) => { const a = s.rec?.ans[Logic.N_AUTO + j];
           return `<td><div class="row" style="gap:.3rem;flex-wrap:nowrap;align-items:center">${s.rec?.voice.includes(j + 1) ? `<button data-v="${esc(s.rec.id)}|${j + 1}" aria-label="${s.no}번 말하기 ${j + 1} 듣기">▶ 듣기</button>` : `<span class="small muted" style="min-width:4.6rem">${a === -1 ? "모름" : "직접 질문"}</span>`}
-            <span class="pick" role="group" aria-label="${s.no}번 말하기 ${j + 1} 점수">${[3, 2, 1, 0].map(v => `<button data-p="${s.no}|${j}|${v}" aria-pressed="${s.speak[j] === v}">${v}</button>`).join("")}</span></div></td>`; }).join("")}</tr>`).join("")}</tbody></table></div></section>`
+            <span class="pick" role="group" aria-label="${s.no}번 말하기 ${j + 1} 점수">${[3, 2, 1, 0].map(v => `<button data-p="${s.no}|${j}|${v}" aria-pressed="${s.speak[j] === v}" ${k.ai[s.no]?.[j]?.score === v ? 'class="sug"' : ""}>${v}</button>`).join("")}</span></div>
+            ${j ? `<input class="said" data-w="${s.no}|${j}" maxlength="300" placeholder="들린 말" autocomplete="off" aria-label="${s.no}번 말하기 ${j + 1} 들린 말" value="${esc(k.said[s.no]?.[j] || "")}"><div class="small muted why" data-y="${s.no}|${j}">${k.ai[s.no]?.[j] ? `AI 제안 ${k.ai[s.no][j].score}점: ${esc(k.ai[s.no][j].why)}` : ""}</div>` : ""}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div></section>`
         : `<p class="note">명단이나 평가 결과가 있으면 채점표가 나옵니다.</p>`}`;
     $$("[data-p]").forEach(b => b.onclick = () => { const [no, j, v] = b.dataset.p.split("|").map(Number), a = k.speak[no] = k.speak[no] || [null, null, null]; a[j] = a[j] === v ? null : v; save();
       const now = students().find(s => s.no === no).speak[j]; $$(`[data-p^="${no}|${j}|"]`).forEach(x => x.setAttribute("aria-pressed", +x.dataset.p.split("|")[2] === now)); });
+    $$("[data-w]").forEach(b => b.oninput = () => { const [no, j] = b.dataset.w.split("|").map(Number); (k.said[no] = k.said[no] || ["", "", ""])[j] = b.value;
+      if (k.ai[no]?.[j]) { k.ai[no][j] = null; $(`[data-y="${no}|${j}"]`).textContent = ""; $$(`[data-p^="${no}|${j}|"]`).forEach(x => x.classList.remove("sug")); } save(); });
+    if ($("#aiGo")) $("#aiGo").onclick = () => aiAsk(k, items, st);
     $$("[data-v]").forEach(b => b.onclick = async () => { const id = b.dataset.v, [rid, q] = id.split("|"); $("#vm").textContent = "";
       try { if (!cache.has(id)) { b.disabled = true; b.textContent = "받는 중"; const r = await fetch(`https://script.google.com/macros/s/${T.api}/exec`, { method: "POST", body: JSON.stringify({ action: "voice", key: T.key, id: rid, q: +q }) }), j = await r.json();
           if (!j.ok || !/^audio\//.test(j.mime)) throw 0; cache.set(id, `data:${j.mime};base64,${j.b64}`); }
@@ -372,6 +382,34 @@
       b.disabled = false; b.textContent = "▶ 듣기"; });
   }
   const player = new Audio();
+
+  /* AI 점수 제안: 보낼 글을 선생님이 보고 고친 뒤에만 보냄 */
+  const AI_ERR = { bad_key: "교사 비밀번호가 다릅니다.", no_ai_key: "스크립트 속성에 GEMINI_KEY가 없습니다. 아래 준비 방법을 봐 주세요.", bad_action: "연결된 시트의 코드가 예전 것입니다. 수집 코드를 새로 붙여넣고 새 버전으로 배포해 주세요.",
+    ai_format: "AI 답을 읽지 못했습니다. 다시 눌러 주세요.", server: "시트 쪽에서 오류가 났습니다. Apps Script에서 setup을 다시 실행해 권한을 허용했는지 확인해 주세요." };
+  const AI_HTTP = { 429: "AI 사용 한도를 넘었습니다. 잠시 뒤 다시 눌러 주세요.", 503: "AI가 붐빕니다. 잠시 뒤 다시 눌러 주세요.", 404: "AI 모델을 찾지 못했습니다. 스크립트 속성 GEMINI_MODEL에 지금 쓸 수 있는 모델 이름을 넣어 주세요." };
+  function aiAsk(k, items, st) {
+    const names = st.flatMap(s => [s.name, ...s.recs.map(r => r.name)]);
+    const todo = st.flatMap(s => [1, 2].filter(j => k.said[s.no]?.[j]?.trim() && !k.ai[s.no]?.[j]).map(j => ({ no: s.no, j, raw: k.said[s.no][j], text: Logic.maskNames(k.said[s.no][j].trim(), names) })));
+    if (!todo.length) { $("#am").textContent = "새로 제안받을 답이 없습니다. ‘들린 말’ 칸에 먼저 적어 주세요."; return; }
+    dlg.innerHTML = `<h2>AI에 보낼 내용 확인</h2><p>찾은 이름은 <b>NAME</b>으로 가렸습니다. <b>남은 이름이나 개인정보가 있으면 여기서 고쳐 주세요.</b> 번호는 이 화면에만 보이고 보내지 않습니다.</p>
+      <form id="aiF"><div class="scroll" style="max-height:50vh"><table><tbody>${todo.map((t, i) => `<tr><td class="n">${t.no}번</td><td>말하기 ${t.j + 1}</td><td><input data-i="${i}" maxlength="300" class="said" style="min-width:14rem" aria-label="${t.no}번 말하기 ${t.j + 1} 보낼 글" value="${esc(t.text)}"></td></tr>`).join("")}</tbody></table></div>
+      <p class="gap row"><button class="main">${todo.length}개 보내기</button><button type="button" id="x">취소</button></p></form>`;
+    dlg.showModal(); $("#x").onclick = () => dlg.close();
+    $("#aiF").onsubmit = async e => {
+      e.preventDefault(); $$("[data-i]", dlg).forEach(x => { todo[+x.dataset.i].text = x.value.trim(); }); dlg.close();
+      $("#aiGo").disabled = true; $("#am").textContent = "AI가 채점하는 중입니다…"; let n = 0, err = "";
+      for (const j of [1, 2]) {
+        const part = todo.filter(t => t.j === j && t.text), it = items[j]; if (!part.length) continue;
+        try {
+          const r = await (await fetch(`https://script.google.com/macros/s/${T.api}/exec`, { method: "POST", body: JSON.stringify({ action: "grade", key: T.key, item: { q: it.q, say: it.say.join(" "), pic: it.pic || "", model: it.model, rub: it.rub }, texts: part.map(t => t.text) }) })).json();
+          if (!r.ok) { err = r.error === "ai_http" ? AI_HTTP[r.code] || `AI가 요청을 거절했습니다(${Number(r.code)}). API 키를 확인해 주세요.` : AI_ERR[r.error] || "제안을 받지 못했습니다."; break; }
+          part.forEach((t, i) => { const x = r.results?.[i]; if (x && [0, 1, 2, 3].includes(x.score) && k.said[t.no]?.[j] === t.raw) { (k.ai[t.no] = k.ai[t.no] || [null, null, null])[j] = { score: x.score, why: String(x.why || "").slice(0, 100) }; n++; } });
+        } catch { err = "답을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요."; break; }
+      }
+      save(); if (tab !== "speak" || demo || K() !== k) return;
+      render(); $("#am").textContent = `${n}개 제안을 받았습니다.${n < todo.length && !err ? " 빠진 답은 다시 눌러 주세요." : ""} ${err}`;
+    };
+  }
 
   /* ---------- 문항지 ---------- */
   let sheet = "teacher";

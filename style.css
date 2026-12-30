@@ -135,3 +135,5 @@ dialog { border:0; border-radius:12px; padding:1.3rem; width:min(720px,94vw); ma
   .t-main { padding:0; max-width:none; } .panel { border:0; padding:0; } .room { overflow:visible; } .room-in { min-width:0 !important; } .floor { grid-template-rows:repeat(var(--r),58px); } .desk { background:none !important; border:1px solid #555; } .desk.vacant { border-style:dashed; }
   .board { background:none; color:#000; border:2px solid #000; } .q-list > li { break-inside:avoid; }
 }
+
+.pick button.sug { outline:3px dashed #c77700; outline-offset:-4px; } .said { width:100%; margin-top:.35rem; font-weight:400; } .why { max-width:17rem; white-space:normal; }

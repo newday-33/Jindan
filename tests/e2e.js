@@ -25,7 +25,10 @@ function mkSheet() {
   };
 }
 const ss = { getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = mkSheet()) };
-const files = {}, folders = {};
+const files = {}, folders = {}, props = {}, aiCalls = [];
+/* 흉내 낸 AI: 2점씩, 까닭에는 태그를 넣어 봄. 첫 조각은 생각 과정 */
+const wrap = v => JSON.stringify({ candidates: [{ content: { parts: [{ text: "생각", thought: true }, { text: JSON.stringify(v) }] } }] });
+const ai = { code: 200, body: p => wrap(JSON.parse(p.split("\n\n")[1]).answers.map(a => ({ i: a.i, score: 2, why: "<img src=x onerror=alert(1)> 낱말로 답함" }))) };
 const gas = vm.createContext({
   DriveApp: {
     getFoldersByName: n => { let f = folders[n]; return { hasNext: () => !!f, next: () => f }; },
@@ -36,6 +39,8 @@ const gas = vm.createContext({
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
   Utilities: { getUuid: () => "12345678-90ab-cdef-1234-567890abcdef", sleep() {},
     newBlob: (bytes, mime, name) => ({ bytes, mime, name }), base64Decode: s => Buffer.from(s, "base64"), base64Encode: b => Buffer.from(b).toString("base64") },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: n => props[n] ?? null }) },
+  UrlFetchApp: { fetch: (url, o) => { aiCalls.push({ url, ...o }); return { getResponseCode: () => ai.code, getContentText: () => ai.body(JSON.parse(o.payload).contents[0].parts[0].text) }; } },
   ContentService: { MimeType: { JSON: 1 }, createTextOutput: t => ({ setMimeType: () => t }) }, Date, JSON
 });
 vm.runInContext(fs.readFileSync(path.join(ROOT, "gas/Code.gs"), "utf8"), gas);
@@ -172,6 +177,23 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
   assert.ok(/33\*/.test(await tr(11).innerText())); assert.ok(/100\*/.test(await tr(7).innerText()));
   await t.click("#goSpeak"); await t.click("[data-v='seed-00007|1']"); await t.waitForFunction(() => document.querySelector("[data-v]").textContent === "▶ 듣기"); assert.equal(await t.textContent("#vm"), "", "녹음 재생");
   await t.click("[data-p='7|0|3']"); await t.click("[data-p='7|1|2']"); assert.equal(await t.getAttribute("[data-p='7|2|0']", "aria-pressed"), "true", "모름은 0점으로 시작"); await shot(t, "t-speak", true);
+  /* AI 점수 제안 */
+  assert.equal(gas.grade_({ key: "x" }).error, "bad_key"); assert.equal(aiCalls.length, 0);
+  const amsg = async re => t.waitForFunction(s => new RegExp(s).test(document.querySelector("#am").textContent), re);
+  await t.click("#aiGo"); await amsg("새로 제안받을 답이 없습니다");
+  await t.fill("[data-w='8|1']", "banana 하늘"); await t.fill("[data-w='8|2']", "I'm Minsu. I like soccer.");
+  const send = async () => { await t.click("#aiGo"); await t.click("#aiF .main"); };
+  await send(); await amsg("GEMINI_KEY"); assert.equal(aiCalls.length, 0); props.GEMINI_KEY = "secret-key";
+  ai.code = 429; await send(); await amsg("한도"); ai.code = 200; aiCalls.length = 0;
+  const good = ai.body; ai.body = () => wrap([{ i: 0, score: 9 }, { i: 5, score: 1 }, null]); await send(); await amsg("0개 제안.*빠진 답"); ai.body = good; aiCalls.length = 0;
+  await t.click("#aiGo"); assert.deepEqual(await t.$$eval("[data-i]", e => e.map(x => x.value)), ["banana NAME", "I'm NAME. I like soccer."]); await shot(t, "t-ai-dialog");
+  await t.fill("[data-i='1']", "I like soccer."); await t.click("#aiF .main"); await amsg("2개 제안"); await shot(t, "t-ai", true);
+  const sent = aiCalls.map(c => c.payload).join(); assert.equal(aiCalls.length, 2);
+  assert.ok(sent.includes("I like soccer.") && !/하늘|이바다|Minsu|seed-|audio|secret-key|2027/.test(sent) && !sent.includes(PW), "이름·번호·녹음은 보내지 않음"); assert.ok(aiCalls.every(c => c.headers["x-goog-api-key"] === "secret-key" && !c.url.includes("secret")));
+  assert.equal(await t.locator("#app .why img").count(), 0); assert.ok(await t.locator("[data-p='8|1|2'].sug").count());
+  assert.equal(await t.getAttribute("[data-p='8|1|2']", "aria-pressed"), "false", "제안은 점수가 아님");
+  await t.fill("[data-w='8|1']", "yellow banana"); assert.equal(await t.locator("[data-p^='8|1|'].sug").count(), 0, "글을 고치면 제안이 사라짐");
+  await t.reload(); await t.click("[data-t=speak]"); assert.equal(await t.inputValue("[data-w='8|1']"), "yellow banana"); assert.ok(await t.locator("[data-p='8|2|2'].sug").count());
   await t.click("[data-t=result]"); assert.ok(/89/.test(await tr(7).innerText()) && /56/.test(await tr(7).innerText()), "말하기 반영 점수");
   await t.selectOption("[data-lv='10']", "최상"); await t.click("[data-t=seat]");
   const D = "#floor .desk", room = p => p.evaluate(() => [...document.querySelectorAll("#floor .desk")].map(d => ({ id: +d.dataset.d, x: parseInt(d.style.gridColumnStart) - 1, y: parseInt(d.style.gridRowStart) - 1, name: d.querySelector("b").textContent, g: parseInt(d.querySelector(".g").textContent) })));

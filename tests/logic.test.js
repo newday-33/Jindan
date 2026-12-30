@@ -97,3 +97,11 @@ test("고정한 학생은 그대로, 책상이 모자라면 앞자리 학생부�
   assert.equal(Object.keys(small).length, 4); assert.ok([5, 10].every(n => Object.values(small).includes(n)));
   assert.deepEqual(L.makeSeating([], room, {}), {}); assert.deepEqual(L.makeSeating(st, L.preset("empty"), {}), {});
 });
+test("AI에 보내기 전 이름 가리기", () => {
+  const n = ["김하늘", "Minho", "", undefined];
+  assert.equal(L.maskNames("Hello! My name is Haneul Kim.", n), "Hello! My name is NAME.");
+  assert.equal(L.maskNames("I'm minho", n), "I'm NAME");
+  assert.equal(L.maskNames("my name is 하늘", n), "my name is NAME");
+  assert.equal(L.maskNames("This is my friend, Jisu. She is tall.", n), "This is my friend, NAME. She is tall.");
+  for (const s of ["I'm ten years old. I like soccer.", "It's a banana. It's yellow.", "I went to the park with my family. It was fun.", "This is my friend. She is tall."]) assert.equal(L.maskNames(s, n), s);
+});

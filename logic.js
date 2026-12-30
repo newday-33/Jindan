@@ -58,6 +58,20 @@
   }
 
   /* ---------- 수준 구분 (4단계) ---------- */
+  /* AI에 보내기 전 이름 가리기: 명단·입력 이름(성을 뺀 이름도)과 '제 이름은 …' 꼴 */
+  function maskNames(text, names) {
+    let t = String(text);
+    const all = new Set();
+    names.filter(Boolean).forEach(n => { n = n.trim(); if (n.length > 1) all.add(n); if (/^[가-힣]{3,4}$/.test(n)) all.add(n.slice(1)); });
+    [...all].sort((a, b) => b.length - a.length).forEach(n => {
+      const e = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      t = t.replace(new RegExp(/[가-힣]/.test(n) ? e : `\\b${e}\\b`, "gi"), "NAME");
+    });
+    t = t.replace(/\b(name is|name's)\s+(?!NAME)[\w가-힣-]+(\s+[A-Z][\w-]+)*/gi, (m, a) => `${a} NAME`);
+    t = t.replace(/\b((?:I'm|I am|This is|friend|mom|mother|dad|father|brother|sister),?)\s+(?!NAME\b|I\b)[A-Z][a-z]+(?:[ -][A-Z][a-z]+)*/g, "$1 NAME");
+    return t;
+  }
+
   const LEVELS = ["최상", "상", "중", "하"];
   function assignLevels(list, cfg) {
     const scored = list.filter(s => s.total != null);
@@ -220,7 +234,7 @@
     return out;
   }
 
-  const api = { N_AUTO, N_SPEAK, autoItems, speakItems, LEVELS, SHAPES, MAX_SIDE, normText, isCorrect, mark, scoreOf, encodeCode, decodeCode, assignLevels, rngFrom, shuffle,
+  const api = { maskNames, N_AUTO, N_SPEAK, autoItems, speakItems, LEVELS, SHAPES, MAX_SIDE, normText, isCorrect, mark, scoreOf, encodeCode, decodeCode, assignLevels, rngFrom, shuffle,
     free, nextId, nextGroup, addShape, preset, moveDesks, rotateDesks, renumber, makeSeating, checkSeating };
   if (typeof module !== "undefined") module.exports = api; else root.Logic = api;
 })(this);
