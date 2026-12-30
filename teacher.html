@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>영어 진단평가 - 선생님</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📋</text></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="t-head">
+  <div class="t-top"><h1>영어 진단평가 · 선생님</h1>
+    <div class="klass">
+      <select id="g" aria-label="학년"></select><select id="c" aria-label="반"></select>
+      <button id="refresh">결과 새로 받기</button><button id="demo">예시로 둘러보기</button>
+    </div></div>
+  <div class="tabs" role="tablist" id="tabs">
+    <button role="tab" data-t="setup">준비</button><button role="tab" data-t="result">결과·수준</button>
+    <button role="tab" data-t="seat">모둠·자리</button><button role="tab" data-t="items">문항·듣기 대본</button>
+  </div>
+</header>
+<div class="banner" id="banner" hidden>예시 데이터입니다. 실제 학생이 아니며 저장되지 않습니다.</div>
+<main class="t-main" id="app"></main>
+<dialog id="dlg"></dialog>
+<script src="data.js"></script>
+<script src="logic.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="teacher.js"></script>
+</body>
+</html>

@@ -1,0 +1,126 @@
+/* Andika: 처음 글자를 배우는 아이들을 위한 글꼴(a, g 모양이 교과서 글씨와 같음). OFL */
+@font-face { font-family:"Andika"; src:url("vendor/andika-latin-400-normal.woff2") format("woff2"); font-weight:400; font-display:swap; }
+@font-face { font-family:"Andika"; src:url("vendor/andika-latin-700-normal.woff2") format("woff2"); font-weight:700; font-display:swap; }
+:root {
+  color-scheme: light;
+  --board:#1f4a40; --board-2:#2d6354; --paper:#f4f6f3; --card:#fff; --ink:#1c2422; --ink-2:#586460; --line:#d9dfdb;
+  --chalk:#f7d774; --pick:#e6f1ec; --warn:#8a4b00; --warn-bg:#fff3dc; --bad:#a52a2a;
+  --lv-hi:#1757ac; --lv-mid:#338ced; --lv-lo:#84b9f3; --bar:#257de0;
+  --kr:"Pretendard","Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif;
+  --en:"Andika","Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif;
+}
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.55 var(--kr); word-break:keep-all; overflow-wrap:break-word; }
+h1,h2,h3,p { margin:0; } h2 { font-size:1.25rem; } h3 { font-size:1.05rem; }
+button,input,select,textarea { font:inherit; color:inherit; }
+button { cursor:pointer; border:1px solid var(--line); background:var(--card); border-radius:8px; padding:.5rem .9rem; min-height:44px; }
+button:hover { border-color:var(--board-2); }
+button.main { background:var(--board); border-color:var(--board); color:#fff; font-weight:700; }
+button.main:hover { background:var(--board-2); }
+button.link { border:0; background:none; text-decoration:underline; padding:.3rem; min-height:32px; color:var(--board); }
+button:disabled { opacity:.45; cursor:not-allowed; }
+:focus-visible { outline:3px solid #e0a800; outline-offset:2px; }
+input,select,textarea { border:1px solid #aab5b0; border-radius:8px; padding:.5rem .7rem; background:#fff; min-height:44px; max-width:100%; }
+a { color:var(--board); }
+.muted { color:var(--ink-2); } .small { font-size:.88rem; }
+.note { background:var(--warn-bg); color:var(--warn); border-radius:8px; padding:.7rem .9rem; }
+.err { color:var(--bad); font-weight:600; }
+.en { font-family:var(--en); }
+
+/* ---------- 학생 화면 ---------- */
+.student { min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; }
+.s-head { background:var(--board); color:#fff; padding:.8rem 1rem; }
+.s-head > div { max-width:760px; margin:auto; display:flex; gap:1rem; align-items:center; justify-content:space-between; }
+.s-head h1 { font-size:1.1rem; }
+.progress { height:8px; background:#17382f; } .progress i { display:block; height:100%; background:var(--chalk); transition:width .2s; }
+.s-main { width:100%; max-width:760px; margin:0 auto; padding:1.4rem 1rem 2rem; flex:1; }
+.s-main h2 { font-size:1.5rem; line-height:1.4; margin-bottom:1rem; }
+.fields { display:grid; gap:1rem; max-width:420px; margin-bottom:1.4rem; }
+.fields label { display:grid; gap:.3rem; font-weight:700; } .fields input,.fields select { font-size:1.2rem; font-weight:400; }
+.big { font-size:1.2rem; padding:.8rem 1.6rem; min-height:58px; }
+.stem { font:400 1.65rem/1.65 var(--en); background:var(--card); border:1px solid var(--line); border-radius:10px; padding:.9rem 1.2rem; margin-bottom:1.1rem; white-space:pre-line; }
+.stem.short { font-size:2.8rem; line-height:1.3; text-align:center; white-space:pre; }
+.pic { font-size:5.5rem; line-height:1.2; text-align:center; margin-bottom:.8rem; }
+.listen { font-size:1.35rem; padding:.9rem 1.8rem; margin-bottom:1.2rem; min-height:64px; min-width:190px; }
+.listen.on { background:var(--chalk); border-color:var(--chalk); color:var(--ink); }
+.opts { display:grid; grid-template-columns:1fr 1fr; gap:.8rem; }
+.opts button { font:400 1.35rem/1.4 var(--en); min-height:84px; padding:.7rem; border-width:2px; border-radius:12px; }
+.opts button.emoji { font-size:clamp(1.5rem,7vw,3.4rem); min-height:120px; letter-spacing:.03em; }
+.opts button.letter { font-size:2.6rem; }
+.opts button[aria-pressed=true], .dunno[aria-pressed=true] { border-color:var(--board); background:var(--pick); box-shadow:inset 0 0 0 2px var(--board); }
+.dunno { margin-top:.9rem; color:var(--ink-2); }
+.line,.pool { display:flex; flex-wrap:wrap; gap:.6rem; min-height:76px; align-items:center; }
+.line { border-bottom:4px solid var(--board); padding:.4rem .2rem; margin-bottom:1.2rem; }
+.tile { font:400 1.6rem/1.2 var(--en); min-width:60px; min-height:60px; border-width:2px; border-radius:10px; }
+.typed { width:100%; font:400 1.7rem/1.4 var(--en); padding:.7rem 1rem; }
+.s-nav { display:flex; justify-content:space-between; gap:1rem; margin-top:1.8rem; }
+.scale { display:grid; grid-template-columns:repeat(4,1fr); gap:.5rem; margin:.5rem 0 1.5rem; }
+.scale button { padding:.6rem .2rem; min-height:58px; border-width:2px; }
+.scale button[aria-pressed=true] { border-color:var(--board); background:var(--pick); font-weight:700; box-shadow:inset 0 0 0 1px var(--board); }
+.code { font:700 2.4rem/1.4 var(--en); letter-spacing:.08em; background:#fff; border:3px solid var(--board); border-radius:12px; padding:.5rem 1rem; text-align:center; margin:1rem 0; }
+
+/* ---------- 교사 화면 ---------- */
+.t-head { background:var(--board); color:#fff; padding:.9rem 1.2rem 0; }
+.t-head > * { max-width:1180px; margin:auto; }
+.t-top { display:flex; flex-wrap:wrap; gap:.6rem 1rem; align-items:center; justify-content:space-between; }
+.t-head h1 { font-size:1.2rem; }
+.klass { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
+.klass select,.klass button { min-height:40px; padding:.3rem .7rem; color:var(--ink); }
+.tabs { display:flex; gap:.2rem; margin-top:.8rem; overflow-x:auto; }
+.tabs button { background:none; border:0; color:#dbe8e3; border-radius:8px 8px 0 0; white-space:nowrap; }
+.tabs button[aria-selected=true] { background:var(--paper); color:var(--ink); font-weight:700; }
+.t-main { max-width:1180px; margin:auto; padding:1.3rem 1.2rem 4rem; display:grid; gap:1.2rem; grid-template-columns:minmax(0,1fr); }
+.panel { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:1.1rem 1.2rem; min-width:0; }
+.panel > h2 { margin-bottom:.7rem; } .panel p + p { margin-top:.4rem; }
+.row { display:flex; flex-wrap:wrap; gap:.7rem 1rem; align-items:end; }
+.row label,.stack { display:grid; gap:.2rem; font-size:.9rem; font-weight:600; }
+.row label.check { display:flex; align-items:center; gap:.45rem; min-height:44px; }
+.check input { min-height:0; width:20px; height:20px; }
+.cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr)); gap:1.2rem; }
+.gap { margin-top:.9rem; }
+ol.steps { margin:.3rem 0 .8rem; padding-left:1.4rem; } ol.steps li { margin:.35rem 0; }
+.linkbox { display:grid; grid-template-columns:180px minmax(0,1fr); gap:1.2rem; align-items:center; }
+.linkbox svg { width:180px; height:180px; display:block; } .linkbox code { word-break:break-all; font-size:.85rem; }
+.banner { background:var(--chalk); padding:.6rem 1.2rem; text-align:center; font-weight:700; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:.8rem; }
+.tiles > div { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:.8rem 1rem; }
+.tiles b { display:block; font-size:1.8rem; line-height:1.25; } .tiles span { font-size:.88rem; color:var(--ink-2); }
+.lv { display:inline-flex; align-items:center; gap:.35rem; white-space:nowrap; } .lv i { width:12px; height:12px; border-radius:3px; background:#c9d0cc; }
+.lv.상 i,.dot.상 { background:var(--lv-hi); } .lv.중 i,.dot.중 { background:var(--lv-mid); } .lv.하 i,.dot.하 { background:var(--lv-lo); }
+.hist { display:grid; grid-template-columns:repeat(10,1fr); gap:6px; align-items:end; min-height:150px; border-bottom:1px solid #aab5b0; }
+.hist > div { display:flex; flex-direction:column-reverse; gap:2px; align-items:center; }
+.dot { width:100%; max-width:38px; height:19px; padding:0; min-height:0; border:0; border-radius:4px; }
+.hist-x { display:grid; grid-template-columns:repeat(10,1fr); gap:6px; text-align:center; font-size:.78rem; color:var(--ink-2); }
+.legend { display:flex; gap:1rem; font-size:.88rem; margin-bottom:.6rem; }
+.hbar { display:grid; grid-template-columns:3.2rem 1fr 3rem; gap:.6rem; align-items:center; margin:.5rem 0; }
+.track { background:#edf1ee; height:16px; border-radius:0 4px 4px 0; } .track i { display:block; height:100%; background:var(--bar); border-radius:0 4px 4px 0; }
+.scroll { overflow-x:auto; }
+table { border-collapse:collapse; width:100%; font-size:.93rem; font-variant-numeric:tabular-nums; }
+th,td { text-align:left; padding:.45rem .55rem; border-bottom:1px solid var(--line); white-space:nowrap; } th { font-size:.84rem; color:var(--ink-2); }
+td.wrap { white-space:normal; min-width:200px; } td.n,th.n { text-align:right; }
+td select,td input { min-height:36px; padding:.2rem .4rem; } td button { min-height:36px; padding:.2rem .6rem; }
+.flag { font-size:.8rem; background:var(--warn-bg); color:var(--warn); border-radius:5px; padding:.1rem .4rem; }
+.board { background:var(--board); color:#fff; text-align:center; border-radius:8px; padding:.55rem; margin:0 auto 1.2rem; width:60%; font-weight:700; }
+.room { overflow-x:auto; padding-bottom:.4rem; } .room-in { min-width:620px; }
+.pods { display:grid; gap:1.4rem 1.6rem; } .pod h3 { text-align:center; margin-bottom:.35rem; }
+.pod-seats { display:grid; grid-template-columns:1fr 1fr; gap:4px; } .pod { background:#e9eeea; border-radius:10px; padding:.6rem; }
+.pod .stat { text-align:center; font-size:.82rem; color:var(--ink-2); margin-top:.35rem; }
+.rows { display:grid; gap:.8rem 0; } .rows .r { display:grid; gap:1.6rem; } .rows .p { display:grid; grid-template-columns:1fr 1fr; gap:4px; }
+.seat { min-height:62px; padding:.3rem .2rem; border-width:2px; line-height:1.25; border-radius:6px; width:100%; }
+.seat b { display:block; font-size:1.02rem; } .seat small { color:var(--ink-2); }
+.seat[aria-pressed=true] { background:var(--chalk); border-color:#b98d00; }
+.seat.empty { border-style:dashed; background:none; color:var(--ink-2); display:grid; place-items:center; border-color:var(--line); }
+.hide-lv .teacher-only { display:none !important; }
+dialog { border:0; border-radius:12px; padding:1.3rem; width:min(720px,94vw); max-height:88vh; } dialog::backdrop { background:#0008; }
+.q-list > li { padding:.7rem 0; border-bottom:1px solid var(--line); } .q-list .stem2 { white-space:pre-line; font-family:var(--en); }
+@media (max-width:640px) {
+  .linkbox { grid-template-columns:1fr; } .stem { font-size:1.35rem; } .stem.short { font-size:2.2rem; } .s-main h2 { font-size:1.25rem; }
+  .opts button { font-size:1.15rem; } .pic { font-size:4.5rem; }
+}
+@media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+@media print {
+  body { background:#fff; } .t-head,.banner,.no-print,.teacher-only { display:none !important; }
+  .t-main { padding:0; max-width:none; } .panel { border:0; padding:0; } .room { overflow:visible; } .room-in { min-width:0; }
+  .board { background:none; color:#000; border:2px solid #000; } .pod { background:none; border:1px solid #888; break-inside:avoid; } .q-list > li { break-inside:avoid; }
+}
