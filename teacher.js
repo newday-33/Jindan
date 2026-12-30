@@ -4,17 +4,18 @@
   "use strict";
   const $ = (s, r) => (r || document).querySelector(s), $$ = (s, r) => [...(r || document).querySelectorAll(s)], app = $("#app"), dlg = $("#dlg");
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
-  const KEY = "jindan.teacher", LV = ["상", "중", "하"];
+  const KEY = "jindan.teacher", LV = Logic.LEVELS;
   const thisRound = () => { const d = new Date(), m = d.getMonth() + 1; return m === 12 ? `${d.getFullYear() + 1}-1학기` : `${d.getFullYear()}-${m <= 7 ? 1 : 2}학기`; /* 12월에는 새 학년 준비로 봄 */ };
-  const blankT = () => ({ api: "", key: "", round: thisRound(), useName: true, g: 3, c: 1, rows: [], at: 0, klass: {} });
+  const blankT = () => ({ api: "", key: "", room: null, round: thisRound(), useName: true, g: 3, c: 1, rows: [], at: 0, klass: {} });
   let T = blankT();
   try { Object.assign(T, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* 처음 */ }
-  let demo = null, tab = T.api ? "result" : "setup", sel = null, showLv = true, flip = false, msg = "";
+  let demo = null, tab = T.api ? "result" : "setup", showLv = true, flip = false, msg = "";
   const save = () => { if (demo) return; try { localStorage.setItem(KEY, JSON.stringify(T)); } catch { alert("이 브라우저에 저장할 수 없습니다. 비공개 창인지 확인해 주세요."); } };
   const blankK = () => ({ roster: [], avoid: [], speak: {}, override: {}, manual: [], choose: {}, move: {},
-    cfg: { mode: "cut", hi: 80, mid: 50, pHi: 30, pLo: 30, useSpeak: false },
-    opt: { layout: "pods", size: 4, perRow: 3, pairs: 3, pair: "near", sex: true }, pods: null, rows: null });
-  const K = () => demo ? demo.k : (T.klass[`${T.round}|${T.g}-${T.c}`] ||= blankK());
+    cfg: { mode: "cut", top: 90, hi: 75, mid: 50, pTop: 20, pHi: 30, pLo: 20, useSpeak: false },
+    opt: { sex: true }, room: null, seats: {}, lock: [] });
+  const fill = k => { const b = blankK(); Object.keys(b).forEach(p => { if (k[p] === undefined) k[p] = b[p]; }); k.cfg = { ...b.cfg, ...k.cfg }; k.cfg.top = Math.max(k.cfg.top, k.cfg.hi); return k; };
+  const K = () => demo ? demo.k : (T.klass[`${T.round}|${T.g}-${T.c}`] = fill(T.klass[`${T.round}|${T.g}-${T.c}`] || blankK()));
   const G = () => demo ? demo.g : T.g;
   const seed = () => crypto.getRandomValues(new Uint32Array(1))[0];
 
@@ -136,7 +137,7 @@
       ${LV.map(l => `<div><b>${cnt(l)}명</b><span>${lvTag(l)}</span></div>`).join("")}</div>
     <section class="panel"><h2>수준 나누는 기준</h2><div class="row">
       <label>방법<select id="mode"><option value="cut">점수로 나누기</option><option value="rank" ${cf.mode === "rank" ? "selected" : ""}>학급 안 비율로 나누기</option></select></label>
-      ${cf.mode === "rank" ? `<label>상 (위에서 %)${num("pHi", cf.pHi)}</label><label>하 (아래에서 %)${num("pLo", cf.pLo)}</label>` : `<label>상 (점 이상)${num("hi", cf.hi)}</label><label>중 (점 이상)${num("mid", cf.mid)}</label>`}
+      ${cf.mode === "rank" ? `<label>최상 %${num("pTop", cf.pTop)}</label><label>상 %${num("pHi", cf.pHi)}</label><label>하 %${num("pLo", cf.pLo)}</label><span class="muted">중 ${100 - cf.pTop - cf.pHi - cf.pLo}% (나머지)</span>` : `<label>최상 (점 이상)${num("top", cf.top)}</label><label>상 (점 이상)${num("hi", cf.hi)}</label><label>중 (점 이상)${num("mid", cf.mid)}</label>`}
       <label class="check"><input type="checkbox" id="useSpeak" ${cf.useSpeak ? "checked" : ""}> 말하기 관찰 20% 반영</label></div>
       <p class="small muted gap">점수 기준은 도달 정도를, 비율 기준은 모둠 구성을 위한 상대 위치를 봅니다. 아래 표에서 학생별로 직접 고칠 수 있습니다.${cf.useSpeak && done.some(s => s.speak == null) ? " <b>말하기 점수가 없는 학생은 지필 점수만으로 계산됩니다.</b>" : ""}</p></section>
     ${done.length ? `<div class="cols"><section class="panel"><h2>점수 분포</h2><div class="legend">${LV.map(lvTag).join("")}</div>
@@ -154,8 +155,8 @@
     ${done.length ? `<section class="panel"><h2>문항별 정답률</h2><div class="scroll"><table><thead><tr><th class="n">번호</th><th>영역</th><th>난이도</th><th>확인하는 것</th><th>정답률</th></tr></thead><tbody>
       ${rate.map(r => `<tr><td class="n">${r.i + 1}</td><td>${AREAS[r.it.area]}</td><td>${TIERS[r.it.lv]}</td><td>${esc(r.it.skill)}</td><td style="min-width:200px"><div class="hbar" style="grid-template-columns:1fr 3rem;margin:0"><div class="track"><i style="width:${r.p}%"></i></div><b>${r.p}%</b></div></td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
     $("#mode").onchange = e => { cf.mode = e.target.value; save(); render(); };
-    ["hi", "mid", "pHi", "pLo"].forEach(id => { const el = $("#" + id); if (el) el.onchange = () => { const v = Math.max(0, Math.min(100, Number(el.value) || 0)); const next = { ...cf, [id]: v };
-      if (next.mid > next.hi) { alert("‘중’ 기준은 ‘상’ 기준보다 높을 수 없습니다."); return render(); } if (next.pHi + next.pLo > 100) { alert("상과 하의 비율을 더해 100%를 넘을 수 없습니다."); return render(); } cf[id] = v; save(); render(); }; });
+    ["top", "hi", "mid", "pTop", "pHi", "pLo"].forEach(id => { const el = $("#" + id); if (el) el.onchange = () => { const v = Math.max(0, Math.min(100, Number(el.value) || 0)); const next = { ...cf, [id]: v };
+      if (next.mid > next.hi || next.hi > next.top) { alert("최상, 상, 중 순서로 점수가 낮아져야 합니다."); return render(); } if (next.pTop + next.pHi + next.pLo > 100) { alert("최상, 상, 하의 비율을 더해 100%를 넘을 수 없습니다."); return render(); } cf[id] = v; save(); render(); }; });
     $("#useSpeak").onchange = e => { cf.useSpeak = e.target.checked; save(); render(); };
     $$("[data-sp]").forEach(el => el.onchange = () => { if (el.value === "") delete k.speak[el.dataset.sp]; else k.speak[el.dataset.sp] = +el.value; save(); render(); });
     $$("[data-lv]").forEach(el => el.onchange = () => { if (!el.value) delete k.override[el.dataset.lv]; else k.override[el.dataset.lv] = el.value; save(); render(); });
@@ -190,56 +191,141 @@
   }
   const key = it => it.type === "choice" ? it.opts[0] : it.type === "order" ? it.ans : it.ans[0];
 
-  /* ---------- 모둠·자리 ---------- */
-  function generate() {
-    const k = K(), o = k.opt, st = students(), base = { seed: seed(), sex: o.sex, avoid: k.avoid, pair: o.pair };
-    if (o.layout === "pods") k.pods = Logic.makeGroups(st, { ...base, count: Math.max(1, Math.round(st.length / o.size)) });
-    else { const p = Logic.makeRows(st, { ...base, pairs: o.pairs }), W = o.pairs * 2; while (p.length % W) p.push(null); k.rows = p; }
-    sel = null; save(); render();
+  /* ---------- 모둠·자리 ----------
+     교실(책상 배치)은 room, 앉은 학생은 seats {책상 id: 번호}, 고정은 lock [책상 id] */
+  let mode = "edit", cur = null, unit = "group", hist = [], tip = "", drag = null, shapeSel = "2x2", startSel = "2x2";
+  const resetSeat = () => { cur = null; hist = []; tip = ""; drag = null; };
+  const clone = x => JSON.parse(JSON.stringify(x));
+  function R() { // 이 반의 교실. 없으면 마지막에 쓴 책상 배치를 이어받음
+    const k = K(); if (!k.room && !demo && T.room) k.room = clone(T.room); return k.room;
   }
+  const snap = () => { const k = K(); hist.push(JSON.stringify([k.room, k.seats, k.lock])); if (hist.length > 60) hist.shift(); };
+  const commit = () => { const k = K(), ok = new Set((k.room?.desks || []).map(d => String(d.id)));
+    Object.keys(k.seats).forEach(id => { if (!ok.has(id)) delete k.seats[id]; }); k.lock = k.lock.filter(id => k.seats[id] != null);
+    if (!demo && k.room) T.room = clone(k.room); save(); render(); };
+  const act = f => { snap(); if (f() === false) hist.pop(); commit(); };
+
   function viewSeat() {
-    const k = K(), o = k.opt, st = students(), by = new Map(st.map(s => [s.no, s])), pods = o.layout === "pods", plan = pods ? k.pods : k.rows;
-    const pick = (id, vals, v, u) => `<select id="${id}">${vals.map(x => `<option value="${x[0] ?? x}" ${String(x[0] ?? x) === String(v) ? "selected" : ""}>${x[1] ?? x + u}</option>`).join("")}</select>`;
-    const flat = plan ? plan.flat().filter(x => x != null) : [], stale = plan && (flat.length !== st.length || flat.some(n => !by.has(n)));
-    const seat = (no, id) => { const s = by.get(no);
-      if (no == null) return `<button class="seat empty" data-s="${id}" aria-label="빈자리"><span>빈자리</span></button>`;
-      return `<button class="seat" data-s="${id}" aria-pressed="${sel === id}"><b>${esc(s?.name || no + "번")}</b><small>${s?.name ? no + "번" : ""}<span class="teacher-only"> ${s?.front ? "👓 " : ""}${lvTag(s?.level)}</span></small></button>`; };
-    const turn = a => flip ? a.slice().reverse() : a, chunk = (a, n) => { const r = []; for (let i = 0; i < a.length; i += n) r.push(a.slice(i, i + n)); return r; };
-    const pad = (a, n) => { const r = a.slice(); while (r.length % n) r.push(undefined); return r; };
-    let room = "";
-    if (plan && pods) {
-      const max = Math.max(...plan.map(g => g.length)), slots = max + max % 2;
-      const pod = gi => { if (gi === undefined) return "<div></div>"; const g = plan[gi], cells = Array.from({ length: slots }, (_, i) => seat(g[i], `${gi}:${i}`)), ms = g.map(n => by.get(n)).filter(Boolean), sc = ms.filter(s => s.total != null);
-        return `<div class="pod"><h3>${gi + 1}모둠</h3><div class="pod-seats">${turn(chunk(cells, 2)).map(r => turn(r).join("")).join("")}</div><p class="stat teacher-only">${LV.map(l => `${l} ${ms.filter(s => s.level === l).length}`).join(" · ")}${sc.length ? ` · 평균 ${Math.round(sc.reduce((a, s) => a + s.total, 0) / sc.length)}점` : ""}</p></div>`; };
-      room = `<div class="pods" style="grid-template-columns:repeat(${o.perRow},1fr)">${turn(chunk(pad(plan.map((_, i) => i), o.perRow), o.perRow)).map(r => turn(r).map(pod).join("")).join("")}</div>`;
-    } else if (plan) {
-      const W = o.pairs, cells = plan.map((n, i) => seat(n, String(i)));
-      room = `<div class="rows">${turn(chunk(cells, W * 2)).map(r => `<div class="r" style="grid-template-columns:repeat(${W},1fr)">${turn(chunk(r, 2)).map(p => `<div class="p">${turn(p).join("")}</div>`).join("")}</div>`).join("")}</div>`;
+    const k = K(), st = students(), by = new Map(st.map(s => [s.no, s])), room = R(), edit = mode === "edit";
+    // 명단에서 빠진 학생은 자리에서도 뺌
+    Object.entries(k.seats).forEach(([id, no]) => { if (!by.has(no)) delete k.seats[id]; });
+    const n = room ? room.desks.length : 0, seated = new Set(Object.values(k.seats)), out = st.filter(s => !seated.has(s.no));
+    const curDesk = cur?.d != null ? room?.desks.find(d => d.id === cur.d) : null; if (cur?.d != null && !curDesk) cur = null;
+    const starts = [["empty", "빈 교실 (직접 놓기)"], ["2x2", "4명 모둠 (2×2)"], ["3x2", "6명 모둠 (가로)"], ["2x3", "6명 모둠 (세로)"], ["2x1", "두 명씩 짝 줄"], ["U", "ㄷ자"]];
+    const opts = (a, v) => a.map(([x, t]) => `<option value="${x}" ${x === v ? "selected" : ""}>${t}</option>`).join("");
+    const startBox = `<div class="row"><label>시작 모양<select id="start">${opts(starts, startSel)}</select></label>
+      <label>책상 수<input id="count" type="number" min="1" max="60" value="${n || st.length || 24}" style="width:5.5rem"></label><button id="apply" ${room ? "" : `class="main"`}>${room ? "이 모양으로 새로 놓기" : "교실 만들기"}</button></div>`;
+    if (!room) {
+      app.innerHTML = `<section class="panel"><h2>교실 책상 배치 만들기</h2><p>가까운 모양에서 시작한 뒤, 책상을 끌어서 실제 교실에 맞게 바꾸세요. 책상 수와 모둠 모양은 언제든 고칠 수 있습니다.</p><div class="gap">${startBox}</div></section>`;
+      return bindStart();
     }
-    const warn = plan && !stale ? Logic.checkPlan(plan, o.layout, st, k.avoid, o.pairs) : [], board = `<div class="board">칠판</div>`;
-    app.innerHTML = `<section class="panel no-print"><h2>자리 만들기</h2>${st.length ? "" : `<p class="note">명단이나 평가 결과가 있어야 자리를 만들 수 있습니다. ‘준비’ 탭에서 명단을 넣어 주세요.</p>`}<div class="row gap">
-      <label>배치${pick("layout", [["pods", "모둠 책상"], ["rows", "두 명씩 짝 줄"]], o.layout)}</label>
-      ${pods ? `<label>모둠 인원${pick("size", [3, 4, 5, 6], o.size, "명")}</label><label>한 줄에 모둠${pick("perRow", [2, 3, 4], o.perRow, "개")}</label>` : `<label>한 줄에 짝${pick("pairs", [2, 3, 4], o.pairs, "쌍")}</label>`}
-      <label>옆자리 짝${pick("pair", [["near", "한 단계 차이 (상·중, 중·하)"], ["far", "큰 차이 (상·하)"]], o.pair)}</label>
-      <label class="check"><input type="checkbox" id="sex" ${o.sex ? "checked" : ""}> 성별도 섞기</label>
-      <button class="main" id="make" ${st.length ? "" : "disabled"}>${plan ? "다시 섞기" : "자리 만들기"}</button></div>
-      <p class="small muted gap">${pods ? "상·중·하 인원과 평균 점수가 모둠마다 비슷해지도록 나눕니다. 평가를 안 본 학생은 ‘미정’으로 고르게 넣습니다." : "옆자리 짝의 수준이 되도록 겹치지 않게 앉힙니다. 평가를 안 본 학생은 ‘중’으로 보고 넣습니다."} 만든 뒤 두 학생을 차례로 누르면 자리가 바뀝니다.</p></section>
-    ${stale ? `<p class="note no-print">자리를 만든 뒤 학생 구성이 달라졌습니다. ‘다시 섞기’를 눌러 주세요.</p>` : ""}${warn.length ? `<p class="note no-print">⚠️ ${warn.map(esc).join(" ")}</p>` : ""}
-    ${plan ? `<section class="panel ${showLv ? "" : "hide-lv"}"><div class="row no-print" style="margin-bottom:1rem"><label class="check"><input type="checkbox" id="showLv" ${showLv ? "checked" : ""}> 수준 표시 (학생에게 보여 줄 때는 끄기)</label><label class="check"><input type="checkbox" id="flip" ${flip ? "checked" : ""}> 교탁에서 본 모습</label><button id="print">인쇄 (수준은 인쇄되지 않음)</button></div>
-      <div class="room"><div class="room-in">${flip ? "" : board}${room}${flip ? `<div style="height:1.2rem"></div>` + board : ""}</div></div></section>` : ""}`;
-    ["layout", "size", "perRow", "pairs", "pair"].forEach(id => { const el = $("#" + id); if (el) el.onchange = () => { o[id] = isNaN(el.value) ? el.value : +el.value; sel = null; if (id === "pairs") k.rows = null; save(); render(); }; });
-    $("#sex").onchange = e => { o.sex = e.target.checked; save(); }; $("#make").onclick = generate;
-    if (!plan) return;
-    $("#showLv").onchange = e => { showLv = e.target.checked; render(); }; $("#flip").onchange = e => { flip = e.target.checked; render(); }; $("#print").onclick = () => print();
-    $$(".seat").forEach(b => b.onclick = () => {
-      const id = b.dataset.s, get = i => { const [a, c] = i.split(":").map(Number); return pods ? plan[a][c] : plan[a]; };
-      if (sel == null) { if (get(id) == null) return; sel = id; return render(); }
-      if (sel !== id) { const x = get(sel), y = get(id);
-        if (!pods) { plan[+sel] = y; plan[+id] = x; }
-        else { const [a, i] = sel.split(":").map(Number), [c, j] = id.split(":").map(Number);
-          if (y != null) { plan[a][i] = y; plan[c][j] = x; } else if (a !== c && plan[a].length > 1) { plan[a].splice(i, 1); plan[c].push(x); } }
-        save(); }
-      sel = null; render(); });
+    const gs = [...new Set(room.desks.map(d => d.g))].sort((a, b) => a - b), fl = flip && !edit;
+    const desk = d => { const s = by.get(k.seats[d.id]), on = cur && (cur.d === d.id || (edit && unit === "group" && curDesk?.g === d.g));
+      return `<button class="desk ${s ? "" : "vacant"} ${on ? "on" : ""}" data-d="${d.id}" style="grid-column:${(fl ? room.cols - 1 - d.x : d.x) + 1};grid-row:${(fl ? room.rows - 1 - d.y : d.y) + 1}" aria-pressed="${!!on}" aria-label="${d.g}모둠 ${s ? esc(label(s)) : "빈자리"}">
+        <small class="g">${d.g}모둠${k.lock.includes(d.id) ? `<span class="teacher-only"> 📌</span>` : ""}</small><b>${s ? esc(s.name || s.no + "번") : ""}</b>${s ? `<small class="teacher-only">${s.front ? "👓" : ""}${lvTag(s.level)}</small>` : ""}</button>`; };
+    const warn = Logic.checkSeating(st, room, k.seats, k.avoid);
+    const curS = curDesk ? by.get(k.seats[curDesk.id]) : cur?.no != null ? by.get(cur.no) : null;
+    const tools = edit ? `
+      <div class="row"><label>모둠 추가<select id="shape">${opts(Object.entries(Logic.SHAPES).map(([x, s]) => [x, s.name]), shapeSel)}</select></label><button id="addG">모둠 놓기</button>
+        <label>끌 때<select id="unit">${opts([["group", "모둠 전체 옮기기"], ["desk", "책상 하나만 옮기기"]], unit)}</select></label>
+        <label>교실 가로 칸<input id="cols" type="number" min="4" max="20" value="${room.cols}" style="width:5rem"></label><label>세로 칸<input id="rows" type="number" min="3" max="20" value="${room.rows}" style="width:5rem"></label></div>
+      <div class="row bar">${curDesk ? `<b>${curDesk.g}모둠 책상 선택</b><button id="rot">모둠 돌리기</button><button id="delD">이 책상 빼기</button><button id="delG">모둠 빼기</button>
+        <label class="check">이 책상을<select id="toG">${gs.map(g => `<option value="${g}" ${g === curDesk.g ? "selected" : ""}>${g}모둠</option>`).join("")}<option value="new">새 모둠</option></select>으로</label>`
+        : `<span class="muted">책상을 누르면 고칠 수 있고, 빈 바닥을 누르면 책상이 하나 놓입니다.</span>`}</div>` : `
+      <div class="row"><button class="main" id="auto" ${st.length && n ? "" : "disabled"}>수준을 골고루 섞어 앉히기</button><label class="check"><input type="checkbox" id="sex" ${k.opt.sex ? "checked" : ""}> 성별도 섞기</label>
+        <button id="clear">고정한 자리 빼고 모두 비우기</button></div>
+      <div class="row bar">${curS ? `<b>${esc(label(curS))} 선택</b><span>옮길 자리를 누르세요.</span>${curDesk ? `<button id="pin">${k.lock.includes(curDesk.id) ? "📌 고정 풀기" : "📌 이 자리에 고정"}</button><button id="up">자리에서 빼기</button>` : ""}` : `<span class="muted">학생을 끌어다 놓거나, 학생과 자리를 차례로 누르세요. 고정한 학생은 다시 섞어도 움직이지 않습니다.</span>`}</div>`;
+    const sum = gs.map(g => { const ms = room.desks.filter(d => d.g === g).map(d => by.get(k.seats[d.id])).filter(Boolean), sc = ms.filter(s => s.total != null);
+      return `<tr><td>${g}모둠</td><td class="n">${ms.length}</td>${LV.map(l => `<td class="n">${ms.filter(s => s.level === l).length || "-"}</td>`).join("")}<td class="n">${sc.length ? Math.round(sc.reduce((a, s) => a + s.total, 0) / sc.length) : "-"}</td></tr>`; }).join("");
+    const sx = $(".room")?.scrollLeft || 0, focus = document.activeElement?.dataset?.d;
+    const board = `<div class="board">칠판</div>`;
+    app.innerHTML = `<section class="panel no-print"><div class="seg" role="group" aria-label="할 일"><button data-m="edit" aria-pressed="${edit}">1. 책상 놓기</button><button data-m="seat" aria-pressed="${!edit}">2. 학생 앉히기</button></div>
+      ${tools}</section>
+      ${tip ? `<p class="note no-print" role="status">${esc(tip)}</p>` : ""}${n < st.length ? `<p class="note no-print">학생은 ${st.length}명인데 책상은 ${n}개입니다. 책상을 ${st.length - n}개 더 놓아 주세요.</p>` : ""}
+      ${warn.length ? `<p class="note no-print">⚠️ ${warn.map(esc).join(" ")}</p>` : ""}
+      <section class="panel ${showLv ? "" : "hide-lv"}"><div class="row no-print tight"><b>${gs.length}모둠 · 책상 ${n}개 · 학생 ${st.length}명</b><button id="undo" ${hist.length ? "" : "disabled"}>되돌리기</button>
+        <label class="check"><input type="checkbox" id="showLv" ${showLv ? "checked" : ""}> 수준 표시</label>${edit ? `<button id="renum">모둠 번호 다시 매기기</button>` : `<label class="check"><input type="checkbox" id="flip" ${flip ? "checked" : ""}> 교탁에서 본 모습</label><button id="print">인쇄 (수준은 안 나옴)</button>`}</div>
+        <div class="room"><div class="room-in" style="min-width:${room.cols * 66}px">${fl ? "" : board}<div class="floor ${edit ? "edit" : ""}" id="floor" style="--c:${room.cols};--r:${room.rows}">${room.desks.map(desk).join("")}</div>${fl ? board : ""}</div></div>
+        ${edit ? "" : `<div class="tray no-print" id="tray"><b>아직 앉지 않은 학생 ${out.length}명</b><div>${out.map(s => `<button class="desk ${cur?.no === s.no ? "on" : ""}" data-no="${s.no}" aria-pressed="${cur?.no === s.no}"><b>${esc(s.name || s.no + "번")}</b><small class="teacher-only">${s.front ? "👓" : ""}${lvTag(s.level)}</small></button>`).join("") || `<span class="muted">${st.length ? "모두 앉았습니다." : "‘준비’ 탭에서 명단을 넣거나 평가 결과를 받으면 학생이 나옵니다."}</span>`}</div></div>`}</section>
+      ${edit ? `<section class="panel no-print"><h2>처음부터 다시 놓기</h2>${startBox}<p class="small muted gap">놓은 배치는 다음에 고르는 반에도 이어집니다. 이미 배치가 있는 반은 그대로입니다.</p><button id="toAll" ${demo ? "disabled" : ""}>이 책상 배치를 모든 반에 쓰기</button></section>`
+        : seated.size ? `<section class="panel teacher-only ${showLv ? "" : "gone"}"><h2>모둠별 수준</h2><div class="scroll"><table><thead><tr><th>모둠</th><th class="n">인원</th>${LV.map(l => `<th class="n">${lvTag(l)}</th>`).join("")}<th class="n">평균 점수</th></tr></thead><tbody>${sum}</tbody></table></div></section>` : ""}`;
+    $(".room").scrollLeft = sx; if (focus) $(`#floor [data-d="${focus}"]`)?.focus({ preventScroll: true });
+    bindSeat(room, st);
+  }
+  function bindStart() {
+    $("#start").onchange = e => { startSel = e.target.value; };
+    $("#apply").onclick = () => { const k = K(), c = Math.max(1, Math.min(60, Math.round(+$("#count").value) || 24));
+      if (Object.keys(k.seats).length && !confirm("책상을 새로 놓으면 지금 앉은 자리가 모두 비워집니다. 계속할까요?")) return;
+      const first = !k.room; cur = null; tip = ""; act(() => { k.room = Logic.preset(startSel, c); k.seats = {}; k.lock = []; }); if (first) { hist = []; render(); } };
+  }
+  function bindSeat(room, st) {
+    const k = K(), edit = mode === "edit", on = (id, f, ev = "onclick") => { const el = $("#" + id); if (el) el[ev] = e => { tip = ""; f(e); }; };
+    const d0 = () => room.desks.find(d => d.id === cur?.d), ids = d => unit === "group" ? room.desks.filter(o => o.g === d.g).map(o => o.id) : [d.id];
+    $$("[data-m]").forEach(b => b.onclick = () => { mode = b.dataset.m; cur = null; tip = ""; render(); });
+    on("showLv", e => { showLv = e.target.checked; render(); }, "onchange"); on("flip", e => { flip = e.target.checked; render(); }, "onchange"); on("print", () => print());
+    on("undo", () => { [k.room, k.seats, k.lock] = JSON.parse(hist.pop()); cur = null; commit(); });
+    if (edit) {
+      bindStart();
+      on("shape", e => { shapeSel = e.target.value; }, "onchange"); on("unit", e => { unit = e.target.value; render(); }, "onchange");
+      on("addG", () => act(() => { const g = Logic.addShape(room, shapeSel); if (!g) { tip = "놓을 자리가 없습니다. 교실 칸을 늘리거나 책상을 옮겨 주세요."; return false; } cur = { d: room.desks.find(d => d.g === g).id }; }));
+      ["cols", "rows"].forEach(p => on(p, e => { const v = Math.round(+e.target.value), min = Math.max(p === "cols" ? 4 : 3, ...room.desks.map(d => (p === "cols" ? d.x : d.y) + 1));
+        if (!(v >= min && v <= Logic.MAX_SIDE)) { tip = `${min}~${Logic.MAX_SIDE}칸으로 정할 수 있습니다. 더 줄이려면 끝에 있는 책상을 먼저 옮겨 주세요.`; return render(); } act(() => { room[p] = v; }); }, "onchange"));
+      on("rot", () => act(() => { if (!Logic.rotateDesks(room, room.desks.filter(d => d.g === d0().g).map(d => d.id))) { tip = "돌릴 공간이 부족합니다. 모둠을 넓은 곳으로 옮긴 뒤 돌려 주세요."; return false; } }));
+      on("delD", () => act(() => { room.desks = room.desks.filter(d => d.id !== cur.d); cur = null; }));
+      on("delG", () => act(() => { const g = d0().g; room.desks = room.desks.filter(d => d.g !== g); cur = null; }));
+      on("toG", e => act(() => { d0().g = e.target.value === "new" ? Logic.nextGroup(room) : +e.target.value; }), "onchange");
+      on("renum", () => act(() => Logic.renumber(room)));
+      on("toAll", () => { if (!confirm("다른 반에 만들어 둔 책상 배치와 앉은 자리도 이 책상 배치로 바뀝니다. 계속할까요?")) return;
+        Object.values(T.klass).forEach(o => { if (o !== k) { o.room = clone(room); o.seats = {}; o.lock = []; } }); T.room = clone(room); save(); tip = "모든 반에 적용했습니다."; render(); });
+    } else {
+      on("sex", e => { k.opt.sex = e.target.checked; save(); }, "onchange");
+      on("auto", () => { cur = null; act(() => { k.seats = Logic.makeSeating(st, room, { seed: seed(), sex: k.opt.sex, avoid: k.avoid, seats: k.seats, lock: k.lock }); }); });
+      on("clear", () => { cur = null; act(() => { k.seats = Object.fromEntries(Object.entries(k.seats).filter(([id]) => k.lock.includes(+id))); }); });
+      on("pin", () => act(() => { const i = k.lock.indexOf(cur.d); i < 0 ? k.lock.push(cur.d) : k.lock.splice(i, 1); }));
+      on("up", () => act(() => { delete k.seats[cur.d]; cur = null; }));
+    }
+    /* 학생 옮기기: from/to = {d} 책상 또는 {no} 대기 학생, to=null 이면 자리에서 빼기 */
+    const seat = (from, to) => { cur = null; act(() => {
+      const a = from.d, no = a != null ? k.seats[a] : from.no;
+      if (no == null || (to && to.d === a) || (!to && a == null)) return false;
+      if ([a, to?.d].some(id => id != null && k.lock.includes(id))) { tip = "📌 고정한 자리입니다. 먼저 고정을 풀어 주세요."; return false; }
+      const other = to ? k.seats[to.d] : null;
+      if (a != null) { if (other != null) k.seats[a] = other; else delete k.seats[a]; }
+      if (to) k.seats[to.d] = no; }); };
+    const tap = el => { tip = "";
+      const d = el.dataset.d ? +el.dataset.d : null, no = el.dataset.no ? +el.dataset.no : null;
+      if (edit) { cur = cur?.d === d ? null : { d }; return render(); }
+      if (cur && d != null && cur.d !== d) return seat(cur, { d });
+      if (cur && (cur.d === d && d != null || cur.no === no && no != null)) cur = null;
+      else if (d == null) cur = { no }; else if (k.seats[d] != null) cur = { d };
+      render(); };
+    const floor = $("#floor"), cell = e => { const r = floor.getBoundingClientRect(); return [Math.floor((e.clientX - r.left) / r.width * room.cols), Math.floor((e.clientY - r.top) / r.height * room.rows)]; };
+    $$("#floor .desk, #tray .desk").forEach(el => {
+      el.onclick = e => { if (e.detail === 0) tap(el); }; // 키보드로 누를 때. 손가락·마우스는 아래에서 처리
+      el.onpointerdown = e => { if (e.button) return; drag = { el, x: e.clientX, y: e.clientY, from: cell(e), moved: false }; el.setPointerCapture(e.pointerId); };
+      el.onpointermove = e => { if (!drag || drag.el !== el) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (!drag.moved && Math.hypot(dx, dy) < 8) return;
+        if (!edit && el.dataset.d && k.seats[el.dataset.d] == null) return;
+        if (!drag.moved) { drag.moved = true; const set = edit ? ids(room.desks.find(d => d.id === +el.dataset.d)) : null; drag.els = set ? $$("#floor .desk").filter(x => set.includes(+x.dataset.d)) : [el]; }
+        drag.els.forEach(x => { x.classList.add("drag"); x.style.transform = `translate(${dx}px,${dy}px)`; }); };
+      el.onpointercancel = () => { drag = null; render(); };
+      el.onpointerup = e => { if (!drag || drag.el !== el) return; const g = drag; drag = null;
+        if (!g.moved) return tap(el);
+        tip = "";
+        if (edit) { const d = room.desks.find(o => o.id === +el.dataset.d), [x, y] = cell(e), dx = x - g.from[0], dy = y - g.from[1]; cur = { d: d.id };
+          if (!dx && !dy) return render();
+          return act(() => { if (!Logic.moveDesks(room, ids(d), dx, dy)) { tip = "다른 책상과 겹치거나 교실 밖이라 옮기지 못했습니다."; return false; } }); }
+        g.els.forEach(x => { x.style.visibility = "hidden"; });
+        const under = document.elementFromPoint(e.clientX, e.clientY), to = under?.closest("#floor .desk"), from = el.dataset.d ? { d: +el.dataset.d } : { no: +el.dataset.no };
+        if (to) seat(from, { d: +to.dataset.d }); else if (under?.closest("#tray")) seat(from, null); else render(); };
+    });
+    floor.onclick = e => { if (e.target !== floor) return; tip = "";
+      if (!edit) { cur = null; return render(); }
+      const [x, y] = cell(e); if (!Logic.free(room, [[x, y]])) return;
+      // 선택한 모둠이 있으면 그 모둠에, 없으면 새 모둠으로
+      act(() => { const id = Logic.nextId(room), g = d0()?.g || Logic.nextGroup(room); room.desks.push({ id, x, y, g }); cur = { d: id }; }); };
+    floor.onkeydown = e => { const v = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], b = e.target.closest(".desk"); if (!v || !b || !edit) return;
+      e.preventDefault(); tip = ""; const d = room.desks.find(o => o.id === +b.dataset.d); cur = { d: d.id }; act(() => Logic.moveDesks(room, ids(d), ...v)); };
   }
 
   /* ---------- 문항 ---------- */
@@ -275,10 +361,10 @@
     ({ setup: viewSetup, result: viewResult, seat: viewSeat, items: viewItems })[tab]();
     if (msg) app.insertAdjacentHTML("afterbegin", `<p class="note" role="alert">${esc(msg)}</p>`);
   }
-  $("#tabs").onclick = e => { const b = e.target.closest("button"); if (b) { tab = b.dataset.t; sel = null; msg = ""; render(); } };
-  $("#g").onchange = e => { T.g = +e.target.value; save(); if (demo) demo = makeDemo(); sel = null; render(); };
-  $("#c").onchange = e => { T.c = +e.target.value; save(); sel = null; render(); };
+  $("#tabs").onclick = e => { const b = e.target.closest("button"); if (b) { tab = b.dataset.t; resetSeat(); msg = ""; render(); } };
+  $("#g").onchange = e => { T.g = +e.target.value; save(); if (demo) demo = makeDemo(); resetSeat(); render(); };
+  $("#c").onchange = e => { T.c = +e.target.value; save(); resetSeat(); render(); };
   $("#refresh").onclick = () => pull();
-  $("#demo").onclick = () => { demo = demo ? null : makeDemo(); tab = demo ? "result" : "setup"; sel = null; msg = ""; render(); };
+  $("#demo").onclick = () => { demo = demo ? null : makeDemo(); tab = demo ? "result" : "setup"; resetSeat(); msg = ""; render(); };
   render(); pull(true);
 })();

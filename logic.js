@@ -53,16 +53,17 @@
     return { g, c, no, m, sv };
   }
 
-  /* ---------- 수준 구분 ---------- */
+  /* ---------- 수준 구분 (4단계) ---------- */
+  const LEVELS = ["최상", "상", "중", "하"];
   function assignLevels(list, cfg) {
     const scored = list.filter(s => s.total != null);
     if (cfg.mode === "rank") {
       scored.forEach(s => {
         // 동점자는 같은 수준: 나보다 높은 학생 수로 판단
         const above = 100 * scored.filter(o => o.total > s.total).length / scored.length;
-        s.auto = above < cfg.pHi ? "상" : above < 100 - cfg.pLo ? "중" : "하";
+        s.auto = above < cfg.pTop ? "최상" : above < cfg.pTop + cfg.pHi ? "상" : above < 100 - cfg.pLo ? "중" : "하";
       });
-    } else scored.forEach(s => { s.auto = s.total >= cfg.hi ? "상" : s.total >= cfg.mid ? "중" : "하"; });
+    } else scored.forEach(s => { s.auto = s.total >= cfg.top ? "최상" : s.total >= cfg.hi ? "상" : s.total >= cfg.mid ? "중" : "하"; });
     list.forEach(s => { s.level = s.override || s.auto || null; });
     return list;
   }
@@ -79,110 +80,143 @@
     return a;
   }
   const pairKey = (a, b) => a < b ? a + "-" + b : b + "-" + a;
-  const pts = s => s.level === "상" ? 2 : s.level === "하" ? 0 : 1;
-  const pairCost = (a, b, how) => {
-    const x = pts(a), y = pts(b);
-    if (x === y) return x === 1 ? 1 : 8;
-    const far = Math.abs(x - y) === 2;
-    return how === "far" ? (far ? 0 : 2) : (far ? 4 : 0);
-  };
-  const fallbackTotal = list => { const t = list.filter(s => s.total != null); return t.length ? t.reduce((a, s) => a + s.total, 0) / t.length : 50; };
+  const near = (a, b) => Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1;
 
-  /* ---------- 모둠: 수준·평균·성별이 고르게, 떨어질 학생은 따로 ---------- */
-  function makeGroups(students, opt) {
-    const rnd = rngFrom(opt.seed || 1), n = students.length;
-    if (!n) return [];
-    const k = Math.max(1, Math.min(n, opt.count)), avoid = new Set((opt.avoid || []).map(p => pairKey(p[0], p[1])));
-    const fb = fallbackTotal(students), val = s => s.total == null ? fb : s.total;
-    const mean = students.reduce((a, s) => a + val(s), 0) / n;
-    const cats = ["상", "중", "하", null].map(l => ({ f: s => s.level === l, w: 12 }));
-    if (opt.sex) ["남", "여"].forEach(x => cats.push({ f: s => s.sex === x, w: 5 }));
-    cats.forEach(c => { c.p = students.filter(c.f).length / n; });
-    const cost = g => {
-      let z = 0;
-      for (const c of cats) { if (!c.p) continue; const d = g.filter(c.f).length - c.p * g.length; z += c.w * d * d; }
-      const d = g.reduce((a, s) => a + val(s), 0) / g.length - mean; z += d * d / 12;
-      for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) if (avoid.has(pairKey(g[i].no, g[j].no))) z += 1000;
-      return z;
-    };
-    // 점수 순으로 지그재그 배정한 뒤, 맞바꾸기로 다듬기
-    const order = shuffle(students, rnd).sort((a, b) => pts(b) - pts(a) || val(b) - val(a));
-    const groups = Array.from({ length: k }, () => []);
-    order.forEach((s, i) => { const r = Math.floor(i / k), c = i % k; groups[r % 2 ? k - 1 - c : c].push(s); });
-    if (k > 1) {
-      const cs = groups.map(cost), T = 9000;
-      for (let t = 0; t < T; t++) {
-        const a = Math.floor(rnd() * k); let b = Math.floor(rnd() * (k - 1)); if (b >= a) b++;
-        const i = Math.floor(rnd() * groups[a].length), j = Math.floor(rnd() * groups[b].length);
-        const swap = () => { const x = groups[a][i]; groups[a][i] = groups[b][j]; groups[b][j] = x; };
-        swap();
-        const ca = cost(groups[a]), cb = cost(groups[b]), d = ca + cb - cs[a] - cs[b];
-        const temp = 12 * (1 - t / (T * 0.8));
-        if (d <= 0 || (temp > 0 && rnd() < Math.exp(-d / temp))) { cs[a] = ca; cs[b] = cb; } else swap();
-      }
+  /* ---------- 교실 책상 배치. room = {cols, rows, desks:[{id, x, y, g}]}, y=0 이 칠판 쪽 ---------- */
+  const SHAPES = {
+    "2x2": { name: "4명 (2×2)", cells: [[0,0],[1,0],[0,1],[1,1]] },
+    "3x2": { name: "6명 (가로 3×2)", cells: [[0,0],[1,0],[2,0],[0,1],[1,1],[2,1]] },
+    "2x3": { name: "6명 (세로 2×3)", cells: [[0,0],[1,0],[0,1],[1,1],[0,2],[1,2]] },
+    "T5":  { name: "5명 (2×2+옆 1)", cells: [[0,0],[1,0],[0,1],[1,1],[2,0]] },
+    "L3":  { name: "3명 (ㄱ자)", cells: [[0,0],[1,0],[1,1]] },
+    "2x1": { name: "2명 (짝)", cells: [[0,0],[1,0]] },
+    "4x1": { name: "4명 (한 줄)", cells: [[0,0],[1,0],[2,0],[3,0]] }
+  };
+  const MAX_SIDE = 20;
+  const nextId = room => room.desks.reduce((m, d) => Math.max(m, d.id), 0) + 1;
+  const nextGroup = room => { const u = new Set(room.desks.map(d => d.g)); let g = 1; while (u.has(g)) g++; return g; };
+  const free = (room, cells, ignore) => cells.every(([x, y]) => x >= 0 && y >= 0 && x < room.cols && y < room.rows && !room.desks.some(d => d.x === x && d.y === y && !(ignore && ignore.has(d.id))));
+
+  function addShape(room, shape) {
+    const c = SHAPES[shape].cells, ring = (x, y) => c.flatMap(([a, b]) => [-1, 0, 1].flatMap(i => [-1, 0, 1].map(j => [x + a + i, y + b + j])))
+      .filter(([a, b]) => a >= 0 && b >= 0 && a < room.cols && b < room.rows);
+    for (const gap of [true, false]) for (let y = 0; y < room.rows; y++) for (let x = 0; x < room.cols; x++) {
+      const cells = c.map(([a, b]) => [x + a, y + b]);
+      if (!free(room, cells) || (gap && !free(room, ring(x, y)))) continue; // 먼저 통로가 남는 곳
+      const g = nextGroup(room);
+      cells.forEach(([a, b]) => room.desks.push({ id: nextId(room), x: a, y: b, g }));
+      return g;
     }
-    // 모둠 안 자리: 옆자리 짝 → 앞자리 필요한 학생을 앞줄로
-    const seated = groups.map(g => {
-      const s = g.slice().sort((a, b) => val(b) - val(a)), rows = [];
-      const h = Math.ceil(s.length / 2);
-      for (let i = 0; i < h; i++) {
-        const j = opt.pair === "far" ? s.length - 1 - i : i + h;
-        rows.push(j < s.length && j !== i ? [s[i], s[j]] : [s[i]]);
-      }
-      rows.sort((a, b) => b.length - a.length);
-      const front = rows.findIndex(r => r.some(x => x.front));
-      if (front > 0) rows.unshift(rows.splice(front, 1)[0]);
-      return rows.flat();
-    });
-    const mixed = shuffle(seated, rnd);
-    return mixed.filter(g => g.some(s => s.front)).concat(mixed.filter(g => !g.some(s => s.front))).map(g => g.map(s => s.no));
+    return null;
+  }
+  function preset(kind, n) {
+    const room = { cols: 11, rows: 8, desks: [] };
+    if (kind === "empty") return room;
+    if (kind === "U") { // ㄷ자: 왼쪽 줄 → 뒷줄 → 오른쪽 줄, 네 명씩 한 모둠
+      const back = Math.max(4, Math.min(12, Math.ceil(n / 3))), side = Math.max(1, Math.ceil((n - back) / 2)), path = [];
+      for (let y = 0; y < side; y++) path.push([0, y]);
+      for (let x = 0; x < back; x++) path.push([x + 1, side]);
+      for (let y = side - 1; y >= 0; y--) path.push([back + 1, y]);
+      room.cols = back + 2; room.rows = Math.max(6, side + 1);
+      const G = Math.max(1, Math.round(path.length / 4));
+      path.forEach(([x, y], i) => room.desks.push({ id: i + 1, x, y, g: Math.floor(i * G / path.length) + 1 }));
+      return room;
+    }
+    const c = SHAPES[kind].cells, w = Math.max(...c.map(p => p[0])) + 1, h = Math.max(...c.map(p => p[1])) + 1;
+    const per = Math.floor((room.cols + 1) / (w + 1)), dy = h === 1 ? 1 : h + 1, k = Math.ceil(n / c.length);
+    for (let i = 0; i < k; i++) c.forEach(([x, y]) => room.desks.push({ id: nextId(room), x: x + (i % per) * (w + 1), y: y + Math.floor(i / per) * dy, g: i + 1 }));
+    room.rows = Math.min(MAX_SIDE, Math.max(room.rows, ...room.desks.map(d => d.y + 1)));
+    return room;
+  }
+  function moveDesks(room, ids, dx, dy) {
+    const set = new Set(ids), ds = room.desks.filter(d => set.has(d.id));
+    if (!free(room, ds.map(d => [d.x + dx, d.y + dy]), set)) return false;
+    ds.forEach(d => { d.x += dx; d.y += dy; }); return true;
+  }
+  function rotateDesks(room, ids) {
+    const set = new Set(ids), ds = room.desks.filter(d => set.has(d.id));
+    const x0 = Math.min(...ds.map(d => d.x)), y0 = Math.min(...ds.map(d => d.y)), h = Math.max(...ds.map(d => d.y)) - y0;
+    const to = ds.map(d => [x0 + h - (d.y - y0), y0 + (d.x - x0)]);
+    // 제자리에서 안 되면 벽 안쪽으로 조금씩 옮겨 보기
+    for (let s = 0; s < 6; s++) for (const [a, b] of [[-s, 0], [0, -s], [-s, -s]]) {
+      const c = to.map(([x, y]) => [x + a, y + b]);
+      if (free(room, c, set)) { ds.forEach((d, i) => { d.x = c[i][0]; d.y = c[i][1]; }); return true; }
+    }
+    return false;
+  }
+  /* 모둠 번호를 칠판 쪽 왼쪽부터 다시 매기기 */
+  function renumber(room) {
+    const top = new Map();
+    room.desks.forEach(d => { const t = top.get(d.g); if (!t || d.y < t.y || (d.y === t.y && d.x < t.x)) top.set(d.g, d); });
+    const order = [...top].sort((a, b) => a[1].y - b[1].y || a[1].x - b[1].x).map(e => e[0]);
+    room.desks.forEach(d => { d.g = order.indexOf(d.g) + 1; });
   }
 
-  /* ---------- 짝 줄: 두 명씩 앉는 자리. 결과는 앞줄 왼쪽부터 번호 배열 ---------- */
-  function makeRows(students, opt) {
-    const rnd = rngFrom(opt.seed || 1), W = opt.pairs * 2, n = students.length;
-    const avoid = new Set((opt.avoid || []).map(p => pairKey(p[0], p[1])));
-    const seat = shuffle(students, rnd);
-    const at = (r, c) => c < 0 || c >= W || r < 0 ? undefined : seat[r * W + c];
-    // 한 자리가 만드는 비용. 이웃 관계는 양쪽에서 세어지지만 비교에는 영향 없음
-    const cost = i => {
-      const s = seat[i], r = Math.floor(i / W), c = i % W; let z = 0;
-      if (s.front) z += 300 * r;
-      const mate = at(r, c ^ 1);
-      if (mate) { z += pairCost(s, mate, opt.pair) * 5; if (opt.sex && s.sex && s.sex === mate.sex) z += 12; }
-      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
-        const o = (dr || dc) && at(r + dr, c + dc);
-        if (o && avoid.has(pairKey(s.no, o.no))) z += 1000;
-      }
+  /* ---------- 자동으로 앉히기: 고정한 학생은 두고, 모둠마다 수준·평균·성별을 고르게 ----------
+     seats = {책상 id: 번호}. 돌려주는 값도 같은 모양 */
+  function makeSeating(students, room, opt) {
+    const rnd = rngFrom(opt.seed || 1), avoid = new Set((opt.avoid || []).map(p => pairKey(p[0], p[1])));
+    const by = new Map(students.map(s => [s.no, s])), lock = new Set((opt.lock || []).map(Number)), fixed = {};
+    room.desks.forEach(d => { const s = by.get(opt.seats?.[d.id]); if (s && lock.has(d.id)) fixed[d.id] = s; });
+    const used = new Set(Object.values(fixed).map(s => s.no));
+    // 자리가 모자라면 앞자리가 필요한 학생부터
+    let rest = shuffle(students.filter(s => !used.has(s.no)), rnd).sort((a, b) => !!b.front - !!a.front);
+    const groups = new Map(); room.desks.forEach(d => { if (!groups.has(d.g)) groups.set(d.g, []); groups.get(d.g).push(d); });
+    // 쓸 책상 고르기: 모둠 인원이 비슷해지도록 한 명씩 채우고, 빈자리는 모둠의 뒤쪽에 남김
+    const G = [...groups.values()].map(ds => ({ n: ds.filter(d => fixed[d.id]).length, open: ds.filter(d => !fixed[d.id]).sort((a, b) => a.y - b.y || a.x - b.x) }));
+    const take = [];
+    rest = rest.slice(0, G.reduce((a, g) => a + g.open.length, 0));
+    while (take.length < rest.length) {
+      const g = G.filter(x => x.open.length).reduce((a, b) => b.n < a.n ? b : a); take.push(g.open.shift()); g.n++;
+    }
+    const at = new Map(); Object.entries(fixed).forEach(([id, s]) => at.set(+id, s));
+    take.forEach((d, i) => at.set(d.id, rest[i]));
+    const all = [...at.values()], n = all.length;
+    if (!n) return {};
+    const scored = all.filter(s => s.total != null), fb = scored.length ? scored.reduce((a, s) => a + s.total, 0) / scored.length : 50;
+    const val = s => s.total == null ? fb : s.total, mean = all.reduce((a, s) => a + val(s), 0) / n;
+    const cats = [...LEVELS, null].map(l => ({ f: s => s.level === l, w: 14 }));
+    if (opt.sex) ["남", "여"].forEach(x => cats.push({ f: s => s.sex === x, w: 5 }));
+    cats.forEach(c => { c.p = all.filter(c.f).length / n; });
+    const ys = [...new Set(room.desks.map(d => d.y))].sort((a, b) => a - b);
+    const mates = new Map(room.desks.map(d => [d.id, room.desks.filter(o => o.id !== d.id && near(o, d))]));
+    const deskIds = [...groups].map(([g, ds]) => [g, ds.map(d => d.id)]), idsOf = new Map(deskIds);
+    const gCost = g => {
+      const m = idsOf.get(g).map(id => at.get(id)).filter(Boolean); if (!m.length) return 0; let z = 0;
+      for (const c of cats) { if (!c.p) continue; const d = m.filter(c.f).length - c.p * m.length; z += c.w * d * d; }
+      const d = m.reduce((a, s) => a + val(s), 0) / m.length - mean; z += d * d / 12;
+      for (let i = 0; i < m.length; i++) for (let j = i + 1; j < m.length; j++) if (avoid.has(pairKey(m[i].no, m[j].no))) z += 1000;
       return z;
     };
-    const all = () => { let z = 0; for (let i = 0; i < n; i++) z += cost(i); return z; };
-    let cur = all(); const T = 14000;
-    let best = cur, keep = seat.slice();
-    for (let t = 0; t < T && n > 1; t++) {
-      const i = Math.floor(rnd() * n); let j = Math.floor(rnd() * (n - 1)); if (j >= i) j++;
-      const swap = () => { const x = seat[i]; seat[i] = seat[j]; seat[j] = x; };
-      swap();
-      const z = all(), d = z - cur, temp = 40 * (1 - t / (T * 0.8));
-      if (d <= 0 || (temp > 0 && rnd() < Math.exp(-d / temp))) { cur = z; if (z < best) { best = z; keep = seat.slice(); } } else swap();
+    const dCost = d => {
+      const s = at.get(d.id); let z = s.front ? 90 * ys.indexOf(d.y) : 0;
+      for (const o of mates.get(d.id)) { const t = at.get(o.id); if (!t) continue;
+        if (avoid.has(pairKey(s.no, t.no))) z += 1000;
+        if (o.g === d.g && o.y === d.y && s.level && s.level === t.level) z += 4; } // 옆자리는 되도록 다른 수준
+      return z;
+    };
+    const T = take.length > 1 ? 14000 : 0;
+    for (let t = 0; t < T; t++) {
+      const a = take[Math.floor(rnd() * take.length)], b = take[Math.floor(rnd() * take.length)]; if (a === b) continue;
+      const cost = () => dCost(a) + dCost(b) + (a.g === b.g ? 0 : gCost(a.g) + gCost(b.g));
+      const swap = () => { const x = at.get(a.id); at.set(a.id, at.get(b.id)); at.set(b.id, x); };
+      const c0 = cost(); swap(); const d = cost() - c0, temp = 14 * (1 - t / (T * 0.8));
+      if (!(d <= 0 || (temp > 0 && rnd() < Math.exp(-d / temp)))) swap();
     }
-    return keep.map(s => s.no);
+    return Object.fromEntries([...at].map(([id, s]) => [id, s.no]));
   }
 
   /* 지켜지지 않은 조건 찾기 (직접 바꾼 뒤에도 확인) */
-  function checkPlan(plan, layout, students, avoid, pairs) {
-    const by = new Map(students.map(s => [s.no, s])), out = [], W = pairs * 2;
-    (avoid || []).forEach(([a, b]) => {
-      let bad;
-      if (layout === "pods") bad = plan.some(g => g.includes(a) && g.includes(b));
-      else { const i = plan.indexOf(a), j = plan.indexOf(b);
-        bad = i >= 0 && j >= 0 && Math.abs(Math.floor(i / W) - Math.floor(j / W)) <= 1 && Math.abs(i % W - j % W) <= 1; }
-      if (bad) out.push(`${a}번과 ${b}번이 ${layout === "pods" ? "같은 모둠" : "가까운 자리"}입니다.`);
-    });
-    if (layout === "rows") plan.forEach((no, i) => { const s = by.get(no); if (s && s.front && i >= W) out.push(`${no}번이 첫 줄이 아닙니다.`); });
+  function checkSeating(students, room, seats, avoid) {
+    const desk = new Map(room.desks.filter(d => seats[d.id] != null).map(d => [seats[d.id], d])), out = [];
+    const ys = [...new Set(room.desks.map(d => d.y))].sort((a, b) => a - b);
+    (avoid || []).forEach(([a, b]) => { const x = desk.get(a), y = desk.get(b); if (!x || !y) return;
+      if (x.g === y.g) out.push(`${a}번과 ${b}번이 같은 모둠입니다.`); else if (near(x, y)) out.push(`${a}번과 ${b}번이 가까운 자리입니다.`); });
+    students.forEach(s => { const d = desk.get(s.no); if (s.front && d && ys.indexOf(d.y) > 1) out.push(`${s.no}번이 앞쪽 두 줄 안에 있지 않습니다.`); });
     return out;
   }
 
-  const api = { N_ITEMS, normText, isCorrect, mark, scoreOf, encodeCode, decodeCode, assignLevels, makeGroups, makeRows, checkPlan, rngFrom, shuffle };
+  const api = { N_ITEMS, LEVELS, SHAPES, MAX_SIDE, normText, isCorrect, mark, scoreOf, encodeCode, decodeCode, assignLevels, rngFrom, shuffle,
+    free, nextId, nextGroup, addShape, preset, moveDesks, rotateDesks, renumber, makeSeating, checkSeating };
   if (typeof module !== "undefined") module.exports = api; else root.Logic = api;
 })(this);

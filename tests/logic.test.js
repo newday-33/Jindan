@@ -41,28 +41,49 @@ test("결과 코드 왕복과 오타 감지", () => {
   assert.ok(missed < 15, `놓친 오타 ${missed}`);
   assert.equal(L.decodeCode("hello"), null);
 });
+const CFG = { mode: "rank", pTop: 20, pHi: 30, pLo: 20 };
 const klass = (n, seed) => { const r = L.rngFrom(seed);
-  return L.assignLevels(Array.from({ length: n }, (_, i) => ({ no: i + 1, total: Math.round(r() * 20) * 5, sex: i % 2 ? "남" : "여", front: i === 4 || i === 9 })), { mode: "rank", pHi: 30, pLo: 30 }); };
-test("동점자는 같은 수준", () => {
-  const s = L.assignLevels([80, 80, 80, 40].map((total, i) => ({ no: i, total })), { mode: "rank", pHi: 25, pLo: 25 });
-  assert.deepEqual(s.map(x => x.level), ["상", "상", "상", "하"]);
+  return L.assignLevels(Array.from({ length: n }, (_, i) => ({ no: i + 1, total: Math.round(r() * 20) * 5, sex: i % 2 ? "남" : "여", front: i === 4 || i === 9 })), CFG); };
+const overlap = room => new Set(room.desks.map(d => d.x + "," + d.y)).size !== room.desks.length || room.desks.some(d => d.x < 0 || d.y < 0 || d.x >= room.cols || d.y >= room.rows);
+
+test("4단계: 점수 기준과 비율 기준, 동점자는 같은 수준", () => {
+  const cut = L.assignLevels([100, 90, 89, 75, 74, 50, 49].map((total, no) => ({ no, total })), { mode: "cut", top: 90, hi: 75, mid: 50 });
+  assert.deepEqual(cut.map(s => s.level), ["최상", "최상", "상", "상", "중", "중", "하"]);
+  const rank = L.assignLevels([90, 90, 80, 70, 60, 50, 40, 30, 20, 10].map((total, no) => ({ no, total })), CFG);
+  assert.deepEqual(rank.map(s => s.level), ["최상", "최상", "상", "상", "상", "중", "중", "중", "하", "하"]);
+  const tie = L.assignLevels([80, 80, 80, 40].map((total, no) => ({ no, total })), CFG);
+  assert.deepEqual(tie.map(s => s.level), ["최상", "최상", "최상", "중"]);
 });
-test("모둠: 전원 한 번씩, 수준이 고르고, 떨어질 학생은 분리", () => {
-  for (let n = 5; n <= 34; n++) for (let seed = 1; seed <= 3; seed++) {
-    const st = klass(n, seed * 100 + n), by = new Map(st.map(s => [s.no, s])), count = Math.max(1, Math.round(n / 4));
-    const avoid = n > 8 ? [[1, 2], [3, 4], [1, 5]] : [];
-    const gs = L.makeGroups(st, { count, seed, sex: true, avoid, pair: "near" });
-    assert.deepEqual(gs.flat().sort((a, b) => a - b), st.map(s => s.no));
-    const sz = gs.map(g => g.length); assert.ok(Math.max(...sz) - Math.min(...sz) <= 1);
-    assert.deepEqual(L.checkPlan(gs, "pods", st, avoid, 3), []);
-    for (const lv of ["상", "하"]) { const c = gs.map(g => g.filter(x => by.get(x).level === lv).length); assert.ok(Math.max(...c) - Math.min(...c) <= 1, `${n}명 ${lv} ${c}`); }
+test("시작 모양: 겹치지 않고 책상 수가 모자라지 않음", () => {
+  for (const k of ["2x2", "3x2", "2x3", "2x1", "U"]) for (let n = 1; n <= 40; n++) {
+    const r = L.preset(k, n); assert.ok(!overlap(r), `${k} ${n}`); assert.ok(r.desks.length >= n && r.desks.length < n + 7, `${k} ${n} ${r.desks.length}`);
   }
 });
-test("짝 줄: 전원 한 번씩, 앞자리·분리 조건", () => {
-  for (const n of [11, 20, 25, 30]) for (let seed = 1; seed <= 4; seed++) {
-    const st = klass(n, seed), avoid = [[1, 2], [3, 4]];
-    const p = L.makeRows(st, { pairs: 3, seed, sex: true, avoid, pair: "near" });
-    assert.deepEqual(p.slice().sort((a, b) => a - b), st.map(s => s.no));
-    assert.deepEqual(L.checkPlan(p, "rows", st, avoid, 3), []);
+test("책상 추가·이동·돌리기는 겹침과 벽을 막음", () => {
+  const r = L.preset("empty"); let c = 0; while (L.addShape(r, "2x2")) c++;
+  assert.ok(c >= 12); assert.ok(!overlap(r));
+  const q = L.preset("empty"); L.addShape(q, "4x1"); L.addShape(q, "2x2");
+  const one = q.desks.filter(d => d.g === 1).map(d => d.id);
+  assert.equal(L.moveDesks(q, one, -1, 0), false); assert.equal(L.moveDesks(q, one, 5, 0), false);
+  assert.equal(L.moveDesks(q, one, 0, 4), true); assert.equal(L.rotateDesks(q, one), true); assert.ok(!overlap(q));
+  assert.equal(new Set(q.desks.filter(d => d.g === 1).map(d => d.x)).size, 1);
+});
+test("자동 배치: 전원 한 번씩, 4단계가 고르고, 조건을 지킴", () => {
+  for (const kind of ["2x2", "3x2", "U"]) for (let n = 12; n <= 32; n += 4) for (let seed = 1; seed <= 2; seed++) {
+    const st = klass(n, seed * 100 + n), by = new Map(st.map(s => [s.no, s])), room = L.preset(kind, n), avoid = [[1, 2], [3, 4]];
+    const seats = L.makeSeating(st, room, { seed, sex: true, avoid });
+    assert.deepEqual(Object.values(seats).sort((a, b) => a - b), st.map(s => s.no));
+    assert.deepEqual(L.checkSeating(st, room, seats, avoid), [], `${kind} ${n}`);
+    const g = new Map(); room.desks.forEach(d => { if (seats[d.id]) g.set(d.g, [...(g.get(d.g) || []), by.get(seats[d.id])]); });
+    const sz = [...g.values()].map(x => x.length); assert.ok(Math.max(...sz) - Math.min(...sz) <= 1);
+    for (const lv of L.LEVELS) { const c = [...g.values()].map(x => x.filter(s => s.level === lv).length); assert.ok(Math.max(...c) - Math.min(...c) <= 1, `${kind} ${n}명 ${lv} ${c}`); }
   }
+});
+test("고정한 학생은 그대로, 책상이 모자라면 앞자리 학생부터", () => {
+  const st = klass(20, 5), room = L.preset("2x2", 20);
+  const seats = L.makeSeating(st, room, { seed: 3, seats: { 7: 12, 20: 1, 3: 2 }, lock: [7, 20] });
+  assert.equal(seats[7], 12); assert.equal(seats[20], 1); assert.equal(new Set(Object.values(seats)).size, 20);
+  const small = L.makeSeating(st, L.preset("2x2", 4), { seed: 3 });
+  assert.equal(Object.keys(small).length, 4); assert.ok([5, 10].every(n => Object.values(small).includes(n)));
+  assert.deepEqual(L.makeSeating([], room, {}), {}); assert.deepEqual(L.makeSeating(st, L.preset("empty"), {}), {});
 });
