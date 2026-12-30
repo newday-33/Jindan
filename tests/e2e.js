@@ -15,9 +15,9 @@ function mkSheet() {
   const d = [];
   const range = (r, c, h = 1, w = 1) => ({
     getValues: () => Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => d[r - 1 + i]?.[c - 1 + j] ?? "")),
-    getValue: () => d[r - 1]?.[c - 1] ?? "",
+    getValue: () => d[r - 1]?.[c - 1] ?? "", getRow: () => r,
     setValues: v => v.forEach((row, i) => { d[r - 1 + i] ||= []; row.forEach((x, j) => { d[r - 1 + i][c - 1 + j] = cell(x); }); }),
-    createTextFinder: t => ({ matchEntireCell: () => ({ findNext: () => Array.from({ length: h }, (_, i) => d[r - 1 + i]?.[c - 1]).some(x => String(x) === t) || null }) })
+    createTextFinder: t => ({ matchEntireCell: () => ({ findNext: () => Array.from({ length: h }, (_, i) => d[r - 1 + i]?.[c - 1]).reduce((f, x, i) => f || (String(x) === t ? range(r + i, c) : null), null) }) })
   });
   return {
     d, getLastRow: () => d.length, appendRow: r => d.push(r.slice()), setFrozenRows() {}, autoResizeColumns() {},
@@ -25,10 +25,17 @@ function mkSheet() {
   };
 }
 const ss = { getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = mkSheet()) };
+const files = {}, folders = {};
 const gas = vm.createContext({
+  DriveApp: {
+    getFoldersByName: n => { let f = folders[n]; return { hasNext: () => !!f, next: () => f }; },
+    createFolder: n => (folders[n] = { createFile: b => { const id = "file" + Object.keys(files).length; files[id] = b; return { getId: () => id }; } }),
+    getFileById: id => ({ getBlob: () => ({ getContentType: () => files[id].mime, getBytes: () => files[id].bytes }) })
+  },
   SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {} },
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-  Utilities: { getUuid: () => "12345678-90ab-cdef-1234-567890abcdef", sleep() {} },
+  Utilities: { getUuid: () => "12345678-90ab-cdef-1234-567890abcdef", sleep() {},
+    newBlob: (bytes, mime, name) => ({ bytes, mime, name }), base64Decode: s => Buffer.from(s, "base64"), base64Encode: b => Buffer.from(b).toString("base64") },
   ContentService: { MimeType: { JSON: 1 }, createTextOutput: t => ({ setMimeType: () => t }) }, Date, JSON
 });
 vm.runInContext(fs.readFileSync(path.join(ROOT, "gas/Code.gs"), "utf8"), gas);
@@ -42,10 +49,11 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
     if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); }
     r.writeHead(200, { "Content-Type": TYPES[path.extname(f)] || "text/plain" }); r.end(fs.readFileSync(f));
   }).listen(0);
-  const base = `http://localhost:${srv.address().port}/`, br = await chromium.launch(), errs = [];
+  const base = `http://localhost:${srv.address().port}/`, br = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] }), errs = [];
   let offline = false;
   const ctx = async o => {
-    const c = await br.newContext({ locale: "ko-KR", ...o });
+    const { mic = true, ...rest } = o, c = await br.newContext({ locale: "ko-KR", ...rest });
+    if (!mic) await c.addInitScript(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(new Error("denied")); });
     await c.route("https://script.google.com/**", rt => offline ? rt.abort() : rt.fulfill({
       contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" },
       body: gas.doPost({ postData: { contents: rt.request().postData() } })
@@ -61,15 +69,23 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
   };
 
   /* 앞의 wrong 문항은 '모름', 나머지는 정답 */
-  async function take(p, g, wrong = 0, shots = []) {
+  async function take(p, g, no, { wrong = 0, shots = [], speak = false, mic = true } = {}) {
     await p.click("#go");
-    for (let i = 0; i < 20; i++) {
+    const of = a => TESTS[g].items.map((q, i) => q.area === a ? i : -1).filter(i => i >= 0), sp = speak ? of("S") : [];
+    const order = no % 2 ? [...of("L"), ...sp, ...of("R"), ...of("W")] : [...of("L"), ...of("R"), ...sp, ...of("W")];
+    for (const [at, i] of order.entries()) {
       const it = TESTS[g].items[i];
+      await p.waitForSelector(`h2:text("${at + 1}. ")`);
       if (shots.includes(i)) await shot(p, `s${g}-${i + 1}-${p.viewportSize().width}`);
       assert.ok(await p.isDisabled("#next"));
-      if (i < wrong) await p.click("#dk");
+      if (it.type === "speak") {
+        if (i === 17 && mic) await p.click("#dk");
+        else { await p.click("#rg");
+          if (mic) { await p.waitForSelector("#rs"); assert.ok(await p.isDisabled("#next"), "녹음 중에는 못 넘어감"); await p.waitForTimeout(350); if (shots.includes(i)) await shot(p, `s${g}-rec`); await p.click("#rs"); await p.waitForSelector("audio"); }
+          else await p.waitForSelector("text=나중에 선생님과 직접"); }
+      } else if (i < wrong) await p.click("#dk");
       else if (it.type === "choice") await p.click(`#a button[data-k="0"]`);
-      else if (it.type === "type") await p.fill("#t", it.ans[0].replace(/^./, x => x.toUpperCase()) + ".");
+      else if (it.type === "type") await p.fill("#t", it.exact ? it.ans[0] : it.ans[0].toUpperCase() + ".");
       else {
         let rest = it.ans;
         while (rest) {
@@ -78,46 +94,64 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
           await p.locator(".pool .tile").nth(texts.indexOf(pickText)).click();
           rest = rest.slice(pickText.length).trimStart();
         }
+        if (it.n && await p.locator(".pool .tile").count()) { const n = await p.locator(".line .tile").count(); await p.locator(".pool .tile").first().click(); assert.equal(await p.locator(".line .tile").count(), n, "정해진 개수까지만"); }
       }
-      if (i === 18) { await p.click("#next"); await p.click("#prev"); assert.ok(!(await p.isDisabled("#next")), "이전 답 유지"); }
+      if (i === 13) { await p.click("#next"); await p.click("#prev"); assert.ok(!(await p.isDisabled("#next")), "이전 답 유지"); }
       await p.click("#next");
     }
     for (const d of await p.$$(".scale")) await (await d.$("button:nth-child(3)")).click();
   }
-  const url = g => `${base}index.html?s=${API}&g=${g}&c=2&r=${encodeURIComponent("2027-1학기")}`;
-  const begin = async (p, g, no, name) => { await p.goto(url(g)); await p.selectOption("#no", String(no)); await p.fill("#name", name); await p.click("button.main"); };
+  const url = (g, x = "&v=1") => `${base}index.html?s=${API}&g=${g}&c=2&r=${encodeURIComponent("2027-1학기")}${x}`;
+  const begin = async (p, g, no, name, x) => { await p.goto(url(g, x)); await p.selectOption("#no", String(no)); await p.fill("#name", name); await p.click("button.main"); };
 
   if (PART !== "teacher") {
   /* 학생 */
   const s = await ctx({ viewport: { width: 820, height: 1100 } });
-  for (const g of [3, 4, 5, 6]) {
+  for (const g of [3, 4, 5, 6]) { // 6학년은 짝수 번호(말하기 위치가 다름)
+    const no = g === 6 ? 8 : 7;
     await s.goto(url(g)); if (g === 3) await shot(s, "s-start");
-    await begin(s, g, 7, g === 3 ? "=1+1" : "김하늘"); if (g === 3) await shot(s, "s-sound");
-    await take(s, g, 0, [2, 8, 9, 11, 13, 16, 18, 19]);
-    await s.fill("#memo", "<img src=x onerror=alert(1)>"); if (g === 3) await shot(s, "s-survey", true);
+    await begin(s, g, no, g === 3 ? "=1+1" : "김하늘"); await s.click("#mic"); await s.waitForSelector("text=마이크가 준비"); if (g === 3) await shot(s, "s-sound");
+    await take(s, g, no, { speak: true, shots: OUT ? [10, 13, 14, 15, 17] : [] });
+    await s.fill("#memo", "<img src=x onerror=alert(1)>");
     await s.click("#send"); await s.waitForSelector("text=제출했어요");
     const row = sheets["응답"].d.at(-1);
-    assert.deepEqual([row[3], row[4], row[5], row[7]], [g, 2, 7, 100], `${g}학년 만점`);
+    assert.deepEqual([row[3], row[4], row[5], row[7]], [g, 2, no, 100], `${g}학년 만점`);
+    assert.deepEqual(JSON.parse(row[15]).slice(15), ["rec", "rec", -1]);
   }
+  if (process.env.DEBUG) console.log(Object.values(files).map(f => [f.bytes.length, f.mime, f.name]));
+  assert.equal(sheets["녹음"].d.length - 1, 8, "네 명 × 녹음 2개"); assert.ok(Object.values(files).every(f => f.bytes.length > 500 && /^audio\//.test(f.mime) && /번_말하기[12]_/.test(f.name)));
   assert.equal(await s.evaluate(() => localStorage.length), 0, "제출 후 기기에 남지 않음");
-  /* 새로고침 이어하기, 전송 실패 → 결과 코드 → 다시 보내기 */
-  await begin(s, 4, 8, "이바다"); await take(s, 4, 9);
+  assert.equal(gas.audio_({ id: "nobody-0000", q: 1, mime: "audio/webm", b64: "AAAA" }).ok, false, "결과를 내지 않은 녹음은 받지 않음");
+  /* 새로고침 이어하기, 전송 실패 → 결과 코드 → 다시 보내기 (녹음도 남아 있어야 함) */
+  await begin(s, 4, 10, "이바다"); await take(s, 4, 10, { wrong: 6, speak: true });
   await s.reload(); await s.click("#go"); offline = true; await s.click("#send"); await s.waitForSelector(".code"); await shot(s, "s-code");
-  assert.equal(L.decodeCode(await s.textContent(".code")).m, "0".repeat(9) + "1".repeat(11));
+  assert.equal(L.decodeCode(await s.textContent(".code")).m, "0".repeat(6) + "1".repeat(9));
   offline = false; await s.reload(); await s.click("#go"); await s.waitForSelector("text=제출했어요");
+  assert.equal(sheets["녹음"].d.length - 1, 10);
   const n0 = sheets["응답"].d.length, last = sheets["응답"].d.at(-1);
-  assert.equal(gas.submit_({ id: last[1], g: 4, c: 2, no: 8, m: "1".repeat(20) }).dup, true);
+  assert.equal(gas.submit_({ id: last[1], g: 4, c: 2, no: 10, m: "1".repeat(15) }).dup, true);
   assert.equal(sheets["응답"].d.length, n0, "같은 제출은 한 번만");
-  /* 휴대폰 */
-  const m = await ctx({ viewport: { width: 375, height: 720 }, isMobile: true, hasTouch: true });
-  await begin(m, 4, 9, "박나무"); await take(m, 4, 0, [2, 7, 13, 18]);
-
+  /* 마이크가 막힌 휴대폰 */
+  const m = await ctx({ viewport: { width: 375, height: 720 }, isMobile: true, hasTouch: true, mic: false });
+  await begin(m, 4, 9, "박나무"); await take(m, 4, 9, { speak: true, mic: false, shots: [2, 10, 13, 16] }); await m.click("#send"); await m.waitForSelector("text=제출했어요");
+  assert.deepEqual(JSON.parse(sheets["응답"].d.at(-1)[15]).slice(15), ["obs", "obs", "obs"]);
+  /* 말하기 녹음을 끈 주소, 시간이 다 된 경우 */
+  await begin(s, 5, 11, "정솔", ""); assert.equal(await s.locator("#mic").count(), 0); await s.click("#go"); assert.equal(await s.textContent("#count"), "1 / 15");
+  await s.click(`#a button[data-k="0"]`); await s.click("#next");
+  await s.evaluate(() => { const o = Date.now, d = 21 * 60000; Date.now = () => o() + d; }); await s.waitForSelector("text=약속한 시간"); await shot(s, "s-time");
+  await s.click("#more"); await s.click(`#a button[data-k="0"]`); await s.click("#next"); await s.waitForSelector(".scale");
+  for (const d of await s.$$(".scale")) await (await d.$("button")).click();
+  await s.click("#send"); await s.waitForSelector("text=제출했어요"); assert.equal(sheets["응답"].d.at(-1)[14], "M11" + "0".repeat(13));
   }
   if (PART !== "student") {
   /* 교사 */
   sheets["응답"].d.length = 1;
-  for (const [no, name] of [[7, "김하늘"], [8, "이바다"]]) assert.ok(gas.submit_({ id: "seed-0000" + no, g: 4, c: 2, no, name, round: "2027-1학기", m: "1".repeat(20), ans: [], sv: [1, 2, 3], memo: "<img src=x onerror=alert(1)>", sec: 600, score: { total: 100, L: 100, R: 100, W: 100 } }).ok);
+  for (const [no, name] of [[7, "김하늘"], [8, "이바다"]]) assert.ok(gas.submit_({ id: "seed-0000" + no, g: 4, c: 2, no, name, round: "2027-1학기", m: "1".repeat(15), ans: [...Array(15).fill(0), "rec", "obs", -1], sv: [1, 2, 3], memo: "<img src=x onerror=alert(1)>", sec: 600, score: { total: 100, L: 100, R: 100, W: 100 } }).ok);
   const t = await ctx({ viewport: { width: 1280, height: 1300 } });
+  /* 0.2초짜리 진짜 소리 파일(WAV)을 녹음 대신 저장 */
+  { const n = 1600, w = Buffer.alloc(44 + n * 2); w.write("RIFF", 0); w.writeUInt32LE(36 + n * 2, 4); w.write("WAVEfmt ", 8); w.writeUInt32LE(16, 16); w.writeUInt16LE(1, 20); w.writeUInt16LE(1, 22); w.writeUInt32LE(8000, 24); w.writeUInt32LE(16000, 28); w.writeUInt16LE(2, 32); w.writeUInt16LE(16, 34); w.write("data", 36); w.writeUInt32LE(n * 2, 40);
+    assert.ok(gas.audio_({ id: "seed-00007", q: 1, mime: "audio/webm", b64: w.toString("base64") }).ok); }
+  assert.equal(gas.voice_({ id: "seed-00007", q: 1, key: "x" }).error, "bad_key");
   await t.goto(base + "teacher.html"); await shot(t, "t-setup", true);
   await t.fill("#round", "2027-1학기"); await t.press("#round", "Tab");
   await t.selectOption("#g", "4"); await t.selectOption("#c", "2");
@@ -128,10 +162,17 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
   await t.waitForSelector("text=5명 저장");
   await t.click("[data-t=result]");
   const txt = await t.textContent("#app"); assert.ok(/2 \/ 5명/.test(txt) && /미제출/.test(txt), txt.slice(0, 200));
-  await t.fill("#code", L.encodeCode({ g: 4, c: 2, no: 10, m: "1".repeat(12) + "0".repeat(8), sv: [1, 2, 3] })); await t.click("#codeF button");
+  await t.fill("#code", L.encodeCode({ g: 4, c: 2, no: 10, m: "1".repeat(10) + "0".repeat(5), sv: [1, 2, 3] })); await t.click("#codeF button");
   await t.waitForSelector("text=10번 결과를 추가");
   await t.click("button[data-no='7']:not(.dot)"); await shot(t, "t-detail");
   assert.equal(await t.locator("dialog img").count(), 0, "학생 입력이 태그로 실행되지 않음"); await t.click("#x");
+  /* 종이 입력, 말하기 채점 */
+  await t.click("#paper"); await t.fill("#pno", "11"); for (const v of [0, 1, 5, 6, 10]) await t.check(`#pf input[value="${v}"]`); await t.click("#pf .main"); await t.waitForSelector("text=11번 저장"); await shot(t, "t-paperform"); await t.click("#x");
+  const tr = no => t.locator("tr", { has: t.locator(`[data-lv='${no}']`) });
+  assert.ok(/33\*/.test(await tr(11).innerText())); assert.ok(/100\*/.test(await tr(7).innerText()));
+  await t.click("#goSpeak"); await t.click("[data-v='seed-00007|1']"); await t.waitForFunction(() => document.querySelector("[data-v]").textContent === "▶ 듣기"); assert.equal(await t.textContent("#vm"), "", "녹음 재생");
+  await t.click("[data-p='7|0|3']"); await t.click("[data-p='7|1|2']"); assert.equal(await t.getAttribute("[data-p='7|2|0']", "aria-pressed"), "true", "모름은 0점으로 시작"); await shot(t, "t-speak", true);
+  await t.click("[data-t=result]"); assert.ok(/89/.test(await tr(7).innerText()) && /56/.test(await tr(7).innerText()), "말하기 반영 점수");
   await t.selectOption("[data-lv='10']", "최상"); await t.click("[data-t=seat]");
   const D = "#floor .desk", room = p => p.evaluate(() => [...document.querySelectorAll("#floor .desk")].map(d => ({ id: +d.dataset.d, x: parseInt(d.style.gridColumnStart) - 1, y: parseInt(d.style.gridRowStart) - 1, name: d.querySelector("b").textContent, g: parseInt(d.querySelector(".g").textContent) })));
   const drag = async (p, a, b) => { const q = async o => o.sel ? p.locator(o.sel).first().boundingBox().then(r => [r.x + r.width / 2, r.y + r.height / 2]) : p.locator("#floor").boundingBox().then(r => [r.x + (o.x + .5) * r.width / o.cols, r.y + (o.y + .5) * r.height / o.rows]);
@@ -172,9 +213,12 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
   /* 태블릿 터치 */
   const tb = await ctx({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true });
   await tb.goto(base + "teacher.html"); await tb.tap("#demo"); await tb.tap("[data-t=seat]"); await tb.tap("#apply"); await tb.tap("[data-m=seat]"); await tb.tap("#tray .desk"); await tb.locator(D).nth(3).tap(); assert.equal((await room(tb))[3].name, "학생1", "터치로 앉히기");
-  await t.click("[data-t=items]"); await shot(t, "t-items");
+  await t.click("[data-t=items]"); await shot(t, "t-items", true); await t.click("[data-s=student]"); await t.emulateMedia({ media: "print" });
+  const paper = await t.innerText(".paper"); assert.ok(!/정답|예시 답|\[[46]영/.test(paper), "학생용에는 정답이 없음");
+  if (OUT) for (const g of [3, 6]) { await t.emulateMedia({ media: "screen" }); await t.selectOption("#g", String(g)); await t.click("[data-t=items]"); await t.emulateMedia({ media: "print" }); await t.pdf({ path: path.join(OUT, `paper${g}.pdf`), format: "A4", margin: { top: "12mm", bottom: "12mm", left: "14mm", right: "14mm" } }); }
+  await t.emulateMedia({ media: "screen" }); await t.selectOption("#g", "5");
   await t.setViewportSize({ width: 390, height: 800 });
-  for (const x of ["result", "seat", "setup"]) { await t.click(`[data-t=${x}]`); await shot(t, "t-m-" + x); }
+  for (const x of ["result", "speak", "seat", "setup"]) { await t.click(`[data-t=${x}]`); await shot(t, "t-m-" + x); }
   await t.click("#demo"); await shot(t, "t-m-setup2", true); assert.equal(await t.inputValue("#g"), "5");
   }
   assert.deepEqual(errs, []);

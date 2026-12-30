@@ -6,13 +6,13 @@
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
   const KEY = "jindan.teacher", LV = Logic.LEVELS;
   const thisRound = () => { const d = new Date(), m = d.getMonth() + 1; return m === 12 ? `${d.getFullYear() + 1}-1학기` : `${d.getFullYear()}-${m <= 7 ? 1 : 2}학기`; /* 12월에는 새 학년 준비로 봄 */ };
-  const blankT = () => ({ api: "", key: "", room: null, round: thisRound(), useName: true, g: 3, c: 1, rows: [], at: 0, klass: {} });
+  const blankT = () => ({ api: "", key: "", room: null, round: thisRound(), useName: true, voice: true, min: 20, g: 3, c: 1, rows: [], at: 0, klass: {} });
   let T = blankT();
   try { Object.assign(T, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* 처음 */ }
   let demo = null, tab = T.api ? "result" : "setup", showLv = true, flip = false, msg = "";
   const save = () => { if (demo) return; try { localStorage.setItem(KEY, JSON.stringify(T)); } catch { alert("이 브라우저에 저장할 수 없습니다. 비공개 창인지 확인해 주세요."); } };
   const blankK = () => ({ roster: [], avoid: [], speak: {}, override: {}, manual: [], choose: {}, move: {},
-    cfg: { mode: "cut", top: 90, hi: 75, mid: 50, pTop: 20, pHi: 30, pLo: 20, useSpeak: false },
+    cfg: { mode: "cut", top: 90, hi: 75, mid: 50, pTop: 20, pHi: 30, pLo: 20 },
     opt: { sex: true }, room: null, seats: {}, lock: [] });
   const fill = k => { const b = blankK(); Object.keys(b).forEach(p => { if (k[p] === undefined) k[p] = b[p]; }); k.cfg = { ...b.cfg, ...k.cfg }; k.cfg.top = Math.max(k.cfg.top, k.cfg.hi); return k; };
   const K = () => demo ? demo.k : (T.klass[`${T.round}|${T.g}-${T.c}`] = fill(T.klass[`${T.round}|${T.g}-${T.c}`] || blankK()));
@@ -22,9 +22,9 @@
   /* ---------- 자료 정리 ---------- */
   // 시트 내용은 학생이 보낸 값이므로 모양을 확인한 것만 씁니다.
   const clean = r => { const n = x => Number(x), a = (() => { try { const v = typeof r.ans === "string" ? JSON.parse(r.ans) : r.ans; return Array.isArray(v) ? v : []; } catch { return []; } })();
-    if (!/^[01]{20}$/.test(r.m) || !TESTS[n(r.g)] || !(n(r.no) > 0) || !(n(r.c) > 0)) return null;
+    if (!/^[01]{15}$/.test(r.m) || !TESTS[n(r.g)] || !(n(r.no) > 0) || !(n(r.c) > 0)) return null;
     return { id: String(r.id), ts: n(r.ts) || 0, round: String(r.round || ""), g: n(r.g), c: n(r.c), no: n(r.no), name: String(r.name || ""), m: r.m, ans: a,
-      sv: SURVEY.map((_, i) => { const v = n(r.sv?.[i]); return v >= 0 && v <= 3 ? v : null; }), memo: String(r.memo || ""), sec: n(r.sec) || 0, src: r.src || "" }; };
+      sv: SURVEY.map((_, i) => { const v = n(r.sv?.[i]); return v >= 0 && v <= 3 ? v : null; }), memo: String(r.memo || ""), sec: n(r.sec) || 0, src: r.src || "", voice: Array.isArray(r.voice) ? r.voice.map(Number) : [] }; };
   function students() {
     const k = K(), g = G(), by = new Map(k.roster.map(s => [s.no, { ...s, recs: [] }]));
     const recs = (demo ? demo.rows : T.rows.filter(r => r.round === T.round && r.g === T.g && r.c === T.c).concat(k.manual));
@@ -33,15 +33,17 @@
     list.forEach(s => {
       s.recs.sort((a, b) => b.ts - a.ts);
       const ch = k.choose[s.no]; s.rec = ch === "none" ? null : s.recs.find(r => r.id === ch) || s.recs[0] || null;
-      s.score = s.rec ? Logic.scoreOf(TESTS[g].items, s.rec.m) : null;
-      s.speak = k.speak[s.no] ?? null; s.override = k.override[s.no] || null;
+      // 말하기: 선생님 점수. ‘잘 모르겠어요’는 0점으로 시작
+      s.speak = [0, 1, 2].map(j => k.speak[s.no]?.[j] ?? (s.rec?.ans[Logic.N_AUTO + j] === -1 ? 0 : null));
+      s.score = s.rec ? Logic.scoreOf(TESTS[g].items, s.rec.m, s.speak) : null;
+      s.override = k.override[s.no] || null;
       s.total = s.score ? s.score.total : null;
-      if (s.score && k.cfg.useSpeak && s.speak != null) s.total = Math.round(s.score.total * .8 + s.speak / 3 * 20);
       s.flags = [];
       if (s.recs.length > 1) s.flags.push(`제출 ${s.recs.length}번`);
       if (s.extra && k.roster.length) s.flags.push("명단에 없음");
       if (s.rec?.name && s.name && s.rec.name !== s.name) s.flags.push(`입력 이름: ${s.rec.name}`);
-      if (s.rec?.sec && s.rec.sec < 150) s.flags.push("너무 빨리 끝냄");
+      if (s.rec?.sec && s.rec.sec < 240) s.flags.push("너무 빨리 끝냄");
+      const blank = s.rec?.ans.length ? s.rec.ans.slice(0, Logic.N_AUTO).filter(a => a == null || a === "").length : 0; if (blank) s.flags.push(`시간 부족 ${blank}문항`);
     });
     return Logic.assignLevels(list, k.cfg);
   }
@@ -64,7 +66,7 @@
 
   /* ---------- 준비 ---------- */
   const studentURL = () => { const u = new URL("index.html", location.href); u.search = ""; u.hash = "";
-    if (T.api) u.searchParams.set("s", T.api); u.searchParams.set("g", T.g); u.searchParams.set("c", T.c); u.searchParams.set("r", T.round); if (!T.useName) u.searchParams.set("n", "0"); return u.href; };
+    if (T.api) u.searchParams.set("s", T.api); u.searchParams.set("g", T.g); u.searchParams.set("c", T.c); u.searchParams.set("r", T.round); if (!T.useName) u.searchParams.set("n", "0"); if (T.voice && T.api) u.searchParams.set("v", "1"); if (T.min !== 20) u.searchParams.set("t", T.min); return u.href; };
   function viewSetup() {
     if (demo) { app.innerHTML = `<section class="panel"><h2>예시로 둘러보는 중</h2><p>‘결과·수준’과 ‘모둠·자리’ 탭을 눌러 보세요. 위쪽 ‘예시 끝내기’를 누르면 실제 준비 화면으로 돌아옵니다.</p></section>`; return; }
     const k = K(), url = studentURL(), qr = qrcode(0, "M"); qr.addData(url); qr.make();
@@ -73,17 +75,17 @@
       <details ${T.api ? "" : "open"}><summary>처음 한 번만 하는 연결 방법 (약 5분)</summary>
       <ol class="steps"><li>새 구글 시트를 만들고 <b>확장 프로그램 → Apps Script</b>를 엽니다.</li>
         <li>기존 내용을 지우고 수집 코드를 붙여넣은 뒤 저장합니다. <button id="copyGas">수집 코드 복사</button></li>
-        <li>위쪽 함수 목록에서 <b>setup</b>을 골라 <b>실행</b>하고 권한을 허용합니다. ‘확인되지 않은 앱’ 안내가 나오면 고급 → 이동을 누릅니다(내가 붙여넣은 코드라서 나오는 안내입니다).</li>
+        <li>위쪽 함수 목록에서 <b>setup</b>을 골라 <b>실행</b>하고 권한을 허용합니다(시트, 그리고 말하기 녹음을 넣을 내 드라이브). ‘확인되지 않은 앱’ 안내가 나오면 고급 → 이동을 누릅니다(내가 붙여넣은 코드라서 나오는 안내입니다).</li>
         <li><b>배포 → 새 배포 → 웹 앱</b>에서 실행 계정은 <b>나</b>, 액세스 권한은 <b>모든 사용자</b>로 배포하고 웹 앱 URL을 복사합니다.</li>
-        <li>아래에 URL과, 시트 ‘설정’ 탭에 만들어진 교사 비밀번호를 넣습니다.</li></ol></details>
+        <li>아래에 URL과, 시트 ‘설정’ 탭에 만들어진 교사 비밀번호를 넣습니다.</li></ol><p class="small muted">예전에 연결한 적이 있으면 코드를 새로 붙여넣고 setup을 다시 실행한 뒤, 배포 → 배포 관리 → 수정 → 새 버전으로 배포해 주세요. 예전 ‘응답’ 탭은 이름을 바꿔 두어야 새 형식으로 다시 만들어집니다.</p></details>
       <form class="row gap" id="conn"><label style="flex:2 1 320px">웹 앱 URL<input id="api" placeholder="https://script.google.com/macros/s/…/exec" value="${T.api ? `https://script.google.com/macros/s/${esc(T.api)}/exec` : ""}"></label>
         <label style="flex:1 1 180px">교사 비밀번호<input id="key" type="password" autocomplete="off" value="${esc(T.key)}"></label><button class="main">연결 확인</button></form>
       <p class="small muted gap">시트를 연결하지 않아도 쓸 수 있습니다. 이때는 학생 화면 끝에 나오는 10글자 결과 코드를 ‘결과·수준’ 탭에 입력합니다.</p></section>
     <section class="panel"><h2>2. ${T.g}학년 ${T.c}반 학생에게 보낼 주소</h2>
       <div class="linkbox">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}<div>
-        <div class="row"><label>회차 이름<input id="round" maxlength="20" value="${esc(T.round)}"></label><label class="check"><input type="checkbox" id="useName" ${T.useName ? "checked" : ""}> 학생이 이름도 입력</label></div>
+        <div class="row"><label>회차 이름<input id="round" maxlength="20" value="${esc(T.round)}"></label><label class="check"><input type="checkbox" id="useName" ${T.useName ? "checked" : ""}> 학생이 이름도 입력</label><label class="check"><input type="checkbox" id="voice" ${T.voice ? "checked" : ""}> 말하기를 학생 기기로 녹음</label><label>제한 시간(분)<input id="min" type="number" min="5" max="60" value="${T.min}" style="width:5rem"></label></div>
         <p class="gap"><code>${esc(url)}</code></p><p class="gap row"><button id="copyUrl" class="main">주소 복사</button><a href="${esc(url)}" target="_blank" rel="noopener">학생 화면 열어 보기</a></p>
-        <p class="small muted">위쪽에서 학년·반을 바꾸면 주소와 QR도 바뀝니다. 이름을 끄면 번호만 모으고, 이름은 아래 명단에서만 보입니다(시트에 이름이 남지 않음).${T.api ? "" : " <b>지금은 시트가 연결되지 않은 주소입니다.</b>"}</p></div></div></section>
+        <p class="small muted">위쪽에서 학년·반을 바꾸면 주소와 QR도 바뀝니다. 이름을 끄면 번호만 모으고, 이름은 아래 명단에서만 보입니다(시트에 이름이 남지 않음). 녹음을 끄거나 시트가 없으면 말하기는 ‘말하기 채점’ 탭의 질문으로 직접 물어보고 점수를 넣습니다.${T.api ? "" : " <b>지금은 시트가 연결되지 않은 주소입니다.</b>"}</p></div></div></section>
     <section class="panel"><h2>3. ${T.g}학년 ${T.c}반 명단과 자리 조건</h2><div class="cols"><div>
       <label class="stack">명단 (한 줄에 한 명: 번호 이름 성별, 앞자리가 필요하면 끝에 ‘앞’)
       <textarea id="roster" rows="9" placeholder="1 김하늘 여&#10;2 이바다 남 앞&#10;3 박나무 남">${esc(k.roster.map(s => [s.no, s.name, s.sex, s.front ? "앞" : ""].filter(Boolean).join(" ")).join("\n"))}</textarea></label></div><div>
@@ -100,6 +102,8 @@
       T.api = id; T.key = $("#key").value.trim(); save(); if (id) pull(); else render(); };
     $("#round").onchange = e => { T.round = e.target.value.trim() || thisRound(); save(); render(); };
     $("#useName").onchange = e => { T.useName = e.target.checked; save(); render(); };
+    $("#voice").onchange = e => { T.voice = e.target.checked; save(); render(); };
+    $("#min").onchange = e => { T.min = Math.max(5, Math.min(60, Math.round(+e.target.value) || 20)); save(); render(); };
     $("#saveRoster").onclick = () => {
       const bad = [], seen = new Set(), ros = [];
       $("#roster").value.split("\n").forEach(l => { if (!l.trim()) return; const t = l.trim().split(/[\s,]+/), no = Number(t.shift());
@@ -122,15 +126,20 @@
   function viewResult() {
     const k = K(), st = students(), done = st.filter(s => s.score), items = TESTS[G()].items, cf = k.cfg;
     const avg = f => done.length ? Math.round(done.reduce((a, s) => a + f(s), 0) / done.length) : 0;
-    const codeForm = demo ? "" : `<form class="row" id="codeF"><label>결과 코드 입력<input id="code" maxlength="14" placeholder="ABCDE-FGHJK" autocomplete="off" style="text-transform:uppercase;width:11rem"></label><button>추가</button><span id="cmsg" role="status"></span></form>`;
+    const codeForm = demo ? "" : `<form class="row" id="codeF"><label>결과 코드 입력<input id="code" maxlength="14" placeholder="ABCDE-FGHJK" autocomplete="off" style="text-transform:uppercase;width:11rem"></label><button>추가</button><button type="button" id="paper">종이 문항지 결과 입력</button><span id="cmsg" role="status"></span></form>`;
     if (!st.length) {
       app.innerHTML = `<section class="panel"><h2>${T.g}학년 ${T.c}반 결과가 아직 없습니다</h2><p>‘준비’ 탭의 주소나 QR로 학생들이 평가를 마친 뒤 ‘결과 새로 받기’를 누르세요. (회차: ${esc(T.round)})</p><div class="gap">${codeForm}</div></section>`;
       return bindCode();
     }
     const cnt = l => st.filter(s => s.level === l).length;
     const bins = Array.from({ length: 10 }, () => []); st.filter(s => s.total != null).sort((a, b) => a.total - b.total).forEach(s => bins[Math.min(9, Math.floor(s.total / 10))].push(s));
-    const rate = items.map((it, i) => ({ it, i, p: done.length ? Math.round(100 * done.filter(s => s.rec.m[i] === "1").length / done.length) : 0 }));
-    const weak = rate.slice().sort((a, b) => a.p - b.p).filter(r => r.it.lv < 3 && r.p < 60).slice(0, 4);
+    const got = (s, i) => i < Logic.N_AUTO ? +s.rec.m[i] : s.speak[i - Logic.N_AUTO] == null ? null : s.speak[i - Logic.N_AUTO] / 3; // 0~1, 미채점 null
+    const mean = a => { const v = a.filter(x => x != null); return v.length ? Math.round(100 * v.reduce((x, y) => x + y, 0) / v.length) : null; };
+    const rate = items.map((it, i) => ({ it, i, p: mean(done.map(s => got(s, i))) }));
+    const stds = [...new Set(items.map(it => it.std))].map(c => { const ix = items.map((it, i) => it.std === c ? i : -1).filter(i => i >= 0); return { c, ix, p: mean(done.flatMap(s => ix.map(i => got(s, i)))) }; });
+    const todo = done.filter(s => s.score.S == null).length, areaAvg = a => mean(done.map(s => s.score[a] == null ? null : s.score[a] / 100));
+    const pct = p => p == null ? "-" : p + "%", bar = p => `<div class="track"><i style="width:${p || 0}%"></i></div><b>${pct(p)}</b>`;
+    const weak = rate.slice().sort((a, b) => a.p - b.p).filter(r => r.p != null && r.it.lv < 3 && r.p < 60).slice(0, 4);
     const num = (id, v) => `<input type="number" id="${id}" min="0" max="100" step="5" value="${v}" style="width:5.2rem">`;
     app.innerHTML = `
     <div class="tiles"><div><b>${done.length}${k.roster.length || demo ? ` / ${st.length}` : ""}명</b><span>제출</span></div><div><b>${done.length ? avg(s => s.total) + "점" : "-"}</b><span>평균</span></div>
@@ -138,59 +147,72 @@
     <section class="panel"><h2>수준 나누는 기준</h2><div class="row">
       <label>방법<select id="mode"><option value="cut">점수로 나누기</option><option value="rank" ${cf.mode === "rank" ? "selected" : ""}>학급 안 비율로 나누기</option></select></label>
       ${cf.mode === "rank" ? `<label>최상 %${num("pTop", cf.pTop)}</label><label>상 %${num("pHi", cf.pHi)}</label><label>하 %${num("pLo", cf.pLo)}</label><span class="muted">중 ${100 - cf.pTop - cf.pHi - cf.pLo}% (나머지)</span>` : `<label>최상 (점 이상)${num("top", cf.top)}</label><label>상 (점 이상)${num("hi", cf.hi)}</label><label>중 (점 이상)${num("mid", cf.mid)}</label>`}
-      <label class="check"><input type="checkbox" id="useSpeak" ${cf.useSpeak ? "checked" : ""}> 말하기 관찰 20% 반영</label></div>
-      <p class="small muted gap">점수 기준은 도달 정도를, 비율 기준은 모둠 구성을 위한 상대 위치를 봅니다. 아래 표에서 학생별로 직접 고칠 수 있습니다.${cf.useSpeak && done.some(s => s.speak == null) ? " <b>말하기 점수가 없는 학생은 지필 점수만으로 계산됩니다.</b>" : ""}</p></section>
+</div>
+      <p class="small muted gap">점수 기준은 도달 정도를, 비율 기준은 모둠 구성을 위한 상대 위치를 봅니다. 아래 표에서 학생별로 직접 고칠 수 있습니다.</p></section>
+    ${todo ? `<p class="note">말하기를 아직 채점하지 않은 학생이 ${todo}명 있습니다. 그 학생의 점수는 듣기·읽기·쓰기만으로 환산한 임시 점수입니다. <button id="goSpeak">말하기 채점하기</button></p>` : ""}
     ${done.length ? `<div class="cols"><section class="panel"><h2>점수 분포</h2><div class="legend">${LV.map(lvTag).join("")}</div>
       <div class="hist">${bins.map(b => `<div>${b.map(s => `<button class="dot ${s.level}" data-no="${s.no}" title="${esc(label(s))} · ${s.total}점 · ${s.level}" aria-label="${esc(label(s))} ${s.total}점 ${s.level}"></button>`).join("")}</div>`).join("")}</div>
       <div class="hist-x">${bins.map((_, i) => `<span>${i * 10}~</span>`).join("")}</div><p class="small muted">네모 하나가 학생 한 명입니다. 누르면 답안을 볼 수 있습니다.</p></section>
-    <section class="panel"><h2>영역별 평균 정답률</h2>${Object.entries(AREAS).map(([a, n]) => `<div class="hbar"><span>${n}</span><div class="track"><i style="width:${avg(s => s.score[a])}%"></i></div><b>${avg(s => s.score[a])}%</b></div>`).join("")}
-      <h3 class="gap">학기 초에 함께 다시 볼 내용</h3>${weak.length ? `<ul class="steps">${weak.map(r => `<li>${esc(r.it.skill)} <span class="muted">(${AREAS[r.it.area]} ${r.i + 1}번, 정답률 ${r.p}%)</span></li>`).join("")}</ul>` : `<p class="muted">기초·기본 문항의 정답률이 모두 60% 이상입니다.</p>`}</section></div>` : ""}
+    <section class="panel"><h2>영역별 평균 (각 25점, % 로 표시)</h2>${Object.entries(AREAS).map(([a, n]) => `<div class="hbar"><span>${n}</span>${bar(areaAvg(a))}</div>`).join("")}
+      <h3 class="gap">학기 초에 함께 다시 볼 내용</h3>${weak.length ? `<ul class="steps">${weak.map(r => `<li>${esc(r.it.skill)} <span class="muted">(${AREAS[r.it.area]} ${r.i + 1}번, ${r.p}%)</span></li>`).join("")}</ul>` : `<p class="muted">기초·기본 문항이 모두 60% 이상입니다.</p>`}</section></div>
+    <section class="panel"><h2>성취기준별 도달 정도</h2><div class="scroll"><table><thead><tr><th>성취기준</th><th>내용</th><th>문항</th><th>학급 평균</th></tr></thead><tbody>${stds.map(x => `<tr><td>[${x.c}]</td><td class="wrap">${esc(STANDARDS[x.c])}</td><td>${x.ix.map(i => i + 1).join(", ")}번</td><td style="min-width:170px"><div class="hbar" style="grid-template-columns:1fr 3rem;margin:0">${bar(x.p)}</div></td></tr>`).join("")}</tbody></table></div></section>` : ""}
     <section class="panel"><div class="row" style="justify-content:space-between"><h2>학생별 결과</h2><button id="csv">엑셀용 파일(CSV) 받기</button></div>${codeForm}
-      <div class="scroll gap"><table><thead><tr><th class="n">번호</th><th>이름</th><th class="n">점수</th>${Object.values(AREAS).map(a => `<th class="n">${a}</th>`).join("")}<th>말하기 관찰</th><th>수준</th>${SURVEY.map(s => `<th>${s.key}</th>`).join("")}<th></th><th>확인할 점</th></tr></thead><tbody>
-      ${st.map(s => `<tr><td class="n">${s.no}</td><td>${esc(s.name)}</td>${s.score ? `<td class="n"><b>${s.total}</b></td><td class="n">${s.score.L}</td><td class="n">${s.score.R}</td><td class="n">${s.score.W}</td>` : `<td colspan="4" class="muted">미제출</td>`}
-        <td><select data-sp="${s.no}" aria-label="${s.no}번 말하기"><option value="">-</option>${[3, 2, 1, 0].map(v => `<option ${s.speak === v ? "selected" : ""}>${v}</option>`).join("")}</select></td>
+      <div class="scroll gap"><table><thead><tr><th class="n">번호</th><th>이름</th><th class="n">점수</th>${Object.values(AREAS).map(a => `<th class="n">${a}</th>`).join("")}<th>수준</th>${SURVEY.map(s => `<th>${s.key}</th>`).join("")}<th></th><th>확인할 점</th></tr></thead><tbody>
+      ${st.map(s => `<tr><td class="n">${s.no}</td><td>${esc(s.name)}</td>${s.score ? `<td class="n"><b>${s.total}</b>${s.score.S == null ? `<span class="muted">*</span>` : ""}</td><td class="n">${s.score.L}</td><td class="n">${s.score.R}</td><td class="n">${s.score.W}</td><td class="n">${s.score.S ?? "미채점"}</td>` : `<td colspan="5" class="muted">미제출</td>`}
         <td><span class="lv ${s.level || ""}"><i></i><select data-lv="${s.no}" aria-label="${s.no}번 수준"><option value="">자동${s.auto ? `(${s.auto})` : ""}</option>${LV.map(l => `<option ${s.override === l ? "selected" : ""}>${l}</option>`).join("")}</select></span></td>
         ${SURVEY.map((_, i) => `<td>${s.rec?.sv[i] != null ? SURVEY_OPTS[s.rec.sv[i]] : ""}</td>`).join("")}
         <td>${s.recs.length ? `<button data-no="${s.no}">답안</button>` : ""}</td><td>${s.flags.map(f => `<span class="flag">${esc(f)}</span>`).join(" ")}${s.rec?.memo ? ` <span class="flag" title="${esc(s.rec.memo)}">💬 하고 싶은 말</span>` : ""}</td></tr>`).join("")}</tbody></table></div></section>
-    ${done.length ? `<section class="panel"><h2>문항별 정답률</h2><div class="scroll"><table><thead><tr><th class="n">번호</th><th>영역</th><th>난이도</th><th>확인하는 것</th><th>정답률</th></tr></thead><tbody>
-      ${rate.map(r => `<tr><td class="n">${r.i + 1}</td><td>${AREAS[r.it.area]}</td><td>${TIERS[r.it.lv]}</td><td>${esc(r.it.skill)}</td><td style="min-width:200px"><div class="hbar" style="grid-template-columns:1fr 3rem;margin:0"><div class="track"><i style="width:${r.p}%"></i></div><b>${r.p}%</b></div></td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
+    ${done.length ? `<section class="panel"><h2>문항별 정답률</h2><div class="scroll"><table><thead><tr><th class="n">번호</th><th>영역</th><th>난이도</th><th>성취기준</th><th>확인하는 것</th><th>정답률·평균</th></tr></thead><tbody>
+      ${rate.map(r => `<tr><td class="n">${r.i + 1}</td><td>${AREAS[r.it.area]}</td><td>${TIERS[r.it.lv]}</td><td>[${r.it.std}]</td><td>${esc(r.it.skill)}</td><td style="min-width:200px"><div class="hbar" style="grid-template-columns:1fr 3rem;margin:0">${bar(r.p)}</div></td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
     $("#mode").onchange = e => { cf.mode = e.target.value; save(); render(); };
     ["top", "hi", "mid", "pTop", "pHi", "pLo"].forEach(id => { const el = $("#" + id); if (el) el.onchange = () => { const v = Math.max(0, Math.min(100, Number(el.value) || 0)); const next = { ...cf, [id]: v };
       if (next.mid > next.hi || next.hi > next.top) { alert("최상, 상, 중 순서로 점수가 낮아져야 합니다."); return render(); } if (next.pTop + next.pHi + next.pLo > 100) { alert("최상, 상, 하의 비율을 더해 100%를 넘을 수 없습니다."); return render(); } cf[id] = v; save(); render(); }; });
-    $("#useSpeak").onchange = e => { cf.useSpeak = e.target.checked; save(); render(); };
-    $$("[data-sp]").forEach(el => el.onchange = () => { if (el.value === "") delete k.speak[el.dataset.sp]; else k.speak[el.dataset.sp] = +el.value; save(); render(); });
+    if ($("#goSpeak")) $("#goSpeak").onclick = () => { tab = "speak"; render(); };
     $$("[data-lv]").forEach(el => el.onchange = () => { if (!el.value) delete k.override[el.dataset.lv]; else k.override[el.dataset.lv] = el.value; save(); render(); });
     $$("[data-no]").forEach(el => el.onclick = () => detail(+el.dataset.no));
     $("#csv").onclick = () => { const q = v => { v = String(v ?? ""); if (/^[=+\-@\t]/.test(v)) v = "'" + v; return `"${v.replace(/"/g, '""')}"`; };
-      const L = [["번호", "이름", "성별", "점수", "듣기", "읽기", "쓰기", "말하기(0-3)", "수준", ...SURVEY.map(s => s.key), "하고 싶은 말", ...items.map((_, i) => `${i + 1}번`)]].concat(st.map(s => [s.no, s.name, s.sex, s.total, s.score?.L, s.score?.R, s.score?.W, s.speak, s.level, ...SURVEY.map((_, i) => SURVEY_OPTS[s.rec?.sv[i]]), s.rec?.memo, ...items.map((_, i) => s.rec?.m[i])]));
+      const L = [["번호", "이름", "성별", "점수", "듣기%", "읽기%", "쓰기%", "말하기%", "수준", ...SURVEY.map(s => s.key), "하고 싶은 말", ...items.map((it, i) => `${i + 1}번[${it.std}]`)]].concat(st.map(s => [s.no, s.name, s.sex, s.total, s.score?.L, s.score?.R, s.score?.W, s.score?.S, s.level, ...SURVEY.map((_, i) => SURVEY_OPTS[s.rec?.sv[i]]), s.rec?.memo, ...items.map((_, i) => i < Logic.N_AUTO ? s.rec?.m[i] : s.speak[i - Logic.N_AUTO])]));
       down(`영어진단_${demo ? "예시" : `${T.round}_${T.g}-${T.c}`}.csv`, "\ufeff" + L.map(r => r.map(q).join(",")).join("\r\n"), "text/csv"); };
     bindCode();
   }
   function bindCode() {
     const f = $("#codeF"); if (!f) return;
+    $("#paper").onclick = paperForm;
     f.onsubmit = e => { e.preventDefault(); const r = Logic.decodeCode($("#code").value), say = (t, bad) => { $("#cmsg").innerHTML = `<span class="${bad ? "err" : ""}">${esc(t)}</span>`; };
       if (!r) return say("코드가 맞지 않습니다. 글자를 다시 확인해 주세요.", true);
       const key = `${T.round}|${r.g}-${r.c}`, kk = T.klass[key] ||= blankK(), id = "code-" + Logic.encodeCode(r);
       if (kk.manual.some(m => m.id === id)) return say("이미 넣은 코드입니다.", true);
-      kk.manual.push({ ...r, id, ts: Date.now(), round: T.round, name: "", ans: [], memo: "", sec: 0, src: "code" }); save();
+      kk.manual.push({ ...r, id, ts: Date.now(), round: T.round, name: "", ans: [], memo: "", sec: 0, src: "code", voice: [] }); save();
       const t = `${r.g}학년 ${r.c}반 ${r.no}번 결과를 추가했습니다.`; render(); say(t); $("#code")?.focus(); };
   }
+  function paperForm() {
+    const k = K(), items = TESTS[G()].items.slice(0, Logic.N_AUTO);
+    dlg.innerHTML = `<form id="pf"><div class="row" style="justify-content:space-between"><h2>종이 문항지 결과 입력</h2><button type="button" id="x">닫기</button></div>
+      <div class="row gap"><label>번호<input id="pno" type="number" min="1" max="63" required style="width:6rem"></label></div><p class="gap"><b>맞은 문항</b>을 누르세요.</p>
+      ${["L", "R", "W"].map(a => `<fieldset class="ticks"><legend>${AREAS[a]}</legend>${items.map((it, i) => it.area === a ? `<label class="check"><input type="checkbox" value="${i}"> ${i + 1}번 <span class="muted en">${esc(key(it))}</span></label>` : "").join("")}</fieldset>`).join("")}
+      <p class="row gap"><button class="main">저장하고 다음 학생</button><span id="pm" role="status"></span></p><p class="small muted">말하기는 ‘말하기 채점’ 탭에서 넣습니다.</p></form>`;
+    $("#x").onclick = () => { dlg.close(); render(); };
+    $("#pf").onsubmit = e => { e.preventDefault(); const no = +$("#pno").value, on = new Set($$("#pf [type=checkbox]:checked").map(c => +c.value));
+      if (k.manual.some(m => m.no === no && m.src === "paper") && !confirm(`${no}번은 이미 입력했습니다. 새로 바꿀까요?`)) return;
+      k.manual = k.manual.filter(m => !(m.no === no && m.src === "paper"));
+      k.manual.push({ id: `paper-${T.round}-${T.g}-${T.c}-${no}`, ts: Date.now(), round: T.round, g: T.g, c: T.c, no, name: "", m: items.map((_, i) => on.has(i) ? "1" : "0").join(""), ans: [], sv: [null, null, null], memo: "", sec: 0, src: "paper", voice: [] }); save();
+      $("#pf").reset(); $("#pm").textContent = `${no}번 저장했습니다.`; $("#pno").focus(); };
+    if (!dlg.open) dlg.showModal();
+  }
   function detail(no) {
-    const k = K(), s = students().find(x => x.no === no), items = TESTS[G()].items, r = s.rec;
-    const shown = (it, i) => { const a = r.ans[i]; if (!r.ans.length) return "(결과 코드에는 답이 없음)"; if (a === -1 || a == null) return "잘 모르겠어요"; return it.type === "choice" ? it.opts[a] : a; };
+    const k = K(), s = students().find(x => x.no === no), items = Logic.autoItems(TESTS[G()].items), r = s.rec;
+    const shown = (it, i) => { const a = r.ans[i]; if (!r.ans.length) return "(답 기록 없음)"; if (a === -1) return "잘 모르겠어요"; if (a == null) return "(시간 부족)"; return it.type === "choice" ? it.opts[a] : a; };
     dlg.innerHTML = `<div class="row" style="justify-content:space-between"><h2>${esc(label(s))}${s.score ? ` · ${s.total}점` : ""}</h2><button id="x">닫기</button></div>
-      ${s.recs.length ? `<div class="row gap"><label>사용할 제출<select id="ch">${s.recs.map(q => `<option value="${esc(q.id)}" ${q === r ? "selected" : ""}>${q.ts ? new Date(q.ts).toLocaleString("ko-KR") : "시각 없음"}${q.name ? " " + esc(q.name) : ""}${q.src === "code" ? " (코드 입력)" : ""}</option>`).join("")}<option value="none" ${r ? "" : "selected"}>사용하지 않음</option></select></label>
+      ${s.recs.length ? `<div class="row gap"><label>사용할 제출<select id="ch">${s.recs.map(q => `<option value="${esc(q.id)}" ${q === r ? "selected" : ""}>${q.ts ? new Date(q.ts).toLocaleString("ko-KR") : "시각 없음"}${q.name ? " " + esc(q.name) : ""}${q.src === "code" ? " (코드 입력)" : q.src === "paper" ? " (종이 입력)" : ""}</option>`).join("")}<option value="none" ${r ? "" : "selected"}>사용하지 않음</option></select></label>
         ${r ? `<label>번호를 잘못 골랐다면<span class="row" style="gap:.4rem"><input id="mv" type="number" min="1" max="63" value="${no}" style="width:5rem"><button id="mvb">번호 바꾸기</button></span></label>` : ""}</div>` : ""}
       ${r?.memo ? `<p class="note gap">💬 ${esc(r.memo)}</p>` : ""}
-      ${r ? `<p class="small muted gap">걸린 시간: ${r.sec ? Math.max(1, Math.round(r.sec / 60)) + "분" : "기록 없음"}</p><div class="scroll"><table><thead><tr><th class="n">번호</th><th></th><th>확인하는 것</th><th>학생 답</th><th>정답</th></tr></thead><tbody>
-        ${items.map((it, i) => `<tr><td class="n">${i + 1}</td><td>${r.m[i] === "1" ? "⭕ 맞음" : "❌ 틀림"}</td><td>${esc(it.skill)}</td><td class="en">${esc(shown(it, i))}</td><td class="en">${r.m[i] === "1" ? "" : esc(key(it))}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
+      ${r ? `<p class="small muted gap">걸린 시간: ${r.sec ? Math.max(1, Math.round(r.sec / 60)) + "분" : "기록 없음"}</p><div class="scroll"><table><thead><tr><th class="n">번호</th><th></th><th>성취기준</th><th>확인하는 것</th><th>학생 답</th><th>정답</th></tr></thead><tbody>
+        ${items.map((it, i) => `<tr><td class="n">${i + 1}</td><td>${r.m[i] === "1" ? "⭕ 맞음" : "❌ 틀림"}</td><td>[${it.std}]</td><td>${esc(it.skill)}</td><td class="en">${esc(shown(it, i))}</td><td class="en">${r.m[i] === "1" ? "" : esc(key(it))}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
     $("#x").onclick = () => dlg.close();
     if ($("#ch")) $("#ch").onchange = e => { k.choose[no] = e.target.value; save(); dlg.close(); render(); };
     if ($("#mvb")) $("#mvb").onclick = () => { const v = Number($("#mv").value); if (!Number.isInteger(v) || v < 1 || v > 63) return; k.move[r.id] = v; if (k.choose[no] === r.id) delete k.choose[no]; save(); dlg.close(); render(); };
     if (!dlg.open) dlg.showModal();
   }
-  const key = it => it.type === "choice" ? it.opts[0] : it.type === "order" ? it.ans : it.ans[0];
-
   /* ---------- 모둠·자리 ----------
      교실(책상 배치)은 room, 앉은 학생은 seats {책상 id: 번호}, 고정은 lock [책상 id] */
   let mode = "edit", cur = null, unit = "group", hist = [], tip = "", drag = null, shapeSel = "2x2", startSel = "2x2";
@@ -328,17 +350,48 @@
       e.preventDefault(); tip = ""; const d = room.desks.find(o => o.id === +b.dataset.d); cur = { d: d.id }; act(() => Logic.moveDesks(room, ids(d), ...v)); };
   }
 
-  /* ---------- 문항 ---------- */
-  function viewItems() {
-    const g = G(), t = TESTS[g], mix = [1, 2, 3].map(l => `${TIERS[l]} ${t.items.filter(i => i.lv === l).length}`).join(" · ");
-    app.innerHTML = `<section class="panel"><div class="row" style="justify-content:space-between"><h2>${g}학년 문항과 듣기 대본</h2><button class="no-print" onclick="print()">인쇄</button></div>
-      <p>${esc(t.basis)}</p><p class="muted">듣기 8 · 읽기 7 · 쓰기 5, 난이도 ${mix}. 정답이 함께 있으니 학생에게 보이지 않게 해 주세요. 소리가 안 나오는 기기가 있으면 대본을 두 번씩 읽어 주시면 됩니다.</p></section>
-      <section class="panel"><h2>말하기 관찰 (선택, 한 명에 30초)</h2><ol class="steps">${t.speak.map(q => `<li class="en">${esc(q)}</li>`).join("")}</ol>
-      <p><b>3</b> 스스로 알맞은 말로 답함 · <b>2</b> 낱말이나 도움을 받아 답함 · <b>1</b> 몸짓이나 우리말로 이해를 보임 · <b>0</b> 아직 반응이 어려움</p></section>
-      <section class="panel"><ol class="q-list">${t.items.map(it => `<li><b>${esc(it.q)}</b> <span class="muted small">${AREAS[it.area]} · ${TIERS[it.lv]} · ${esc(it.skill)}</span>
-        ${it.say ? `<div>🔊 <span class="en">${esc(it.say.join("  "))}</span></div>` : ""}${it.pic ? `<div>${it.pic}</div>` : ""}${it.text ? `<div class="stem2">${esc(it.text)}</div>` : ""}
-        <div class="en">정답: <b>${esc(it.type === "type" ? it.ans.join(" / ") : key(it))}</b>${it.type === "choice" ? ` <span class="muted">(다른 보기: ${esc(it.opts.slice(1).join(", "))})</span>` : ""}</div></li>`).join("")}</ol></section>`;
+  /* ---------- 말하기 채점 ---------- */
+  const cache = new Map(); // 들은 녹음은 이 화면에만 잠시 보관
+  function viewSpeak() {
+    const k = K(), st = students(), items = Logic.speakItems(TESTS[G()].items), has = st.filter(s => s.rec?.voice.length).length, left = st.filter(s => s.speak.some(v => v == null)).length;
+    app.innerHTML = `<section class="panel"><h2>${G()}학년 말하기 채점</h2><ol class="steps">${items.map((it, j) => `<li><b>말하기 ${j + 1}. ${esc(it.skill)}</b> <span class="muted">[${it.std}]</span><br>${esc(it.q)}${it.pic ? " " + it.pic : ""} ${it.text ? `<span class="en">“${esc(it.text)}”</span>` : ""}${it.say ? ` 🔊 <span class="en">${esc(it.say.join(" "))}</span>` : ""}
+        <br><span class="muted">예시 답: <span class="en">${esc(it.model)}</span></span><table class="rub"><tbody>${[3, 2, 1, 0].map(v => `<tr><th>${v}점</th><td class="wrap">${esc(it.rub[3 - v])}</td></tr>`).join("")}</tbody></table></li>`).join("")}</ol>
+      <p class="muted">발음이 원어민 같은지가 아니라 뜻이 전달되는지를 봅니다. 한 문항씩 세로로 채점하면 기준이 흔들리지 않습니다.</p></section>
+      ${st.length ? `<section class="panel"><h2>학생별 점수 <span class="small muted">녹음 제출 ${has}명 · 채점할 학생 ${left}명</span></h2><p id="vm" role="status" class="err"></p><div class="scroll"><table class="sp"><thead><tr><th class="n">번호</th><th>이름</th>${items.map((it, j) => `<th>말하기 ${j + 1}. ${esc(it.skill)}</th>`).join("")}</tr></thead><tbody>
+        ${st.map(s => `<tr><td class="n">${s.no}</td><td>${esc(s.name)}</td>${items.map((_, j) => { const a = s.rec?.ans[Logic.N_AUTO + j];
+          return `<td><div class="row" style="gap:.3rem;flex-wrap:nowrap;align-items:center">${s.rec?.voice.includes(j + 1) ? `<button data-v="${esc(s.rec.id)}|${j + 1}" aria-label="${s.no}번 말하기 ${j + 1} 듣기">▶ 듣기</button>` : `<span class="small muted" style="min-width:4.6rem">${a === -1 ? "모름" : "직접 질문"}</span>`}
+            <span class="pick" role="group" aria-label="${s.no}번 말하기 ${j + 1} 점수">${[3, 2, 1, 0].map(v => `<button data-p="${s.no}|${j}|${v}" aria-pressed="${s.speak[j] === v}">${v}</button>`).join("")}</span></div></td>`; }).join("")}</tr>`).join("")}</tbody></table></div></section>`
+        : `<p class="note">명단이나 평가 결과가 있으면 채점표가 나옵니다.</p>`}`;
+    $$("[data-p]").forEach(b => b.onclick = () => { const [no, j, v] = b.dataset.p.split("|").map(Number), a = k.speak[no] = k.speak[no] || [null, null, null]; a[j] = a[j] === v ? null : v; save();
+      const now = students().find(s => s.no === no).speak[j]; $$(`[data-p^="${no}|${j}|"]`).forEach(x => x.setAttribute("aria-pressed", +x.dataset.p.split("|")[2] === now)); });
+    $$("[data-v]").forEach(b => b.onclick = async () => { const id = b.dataset.v, [rid, q] = id.split("|"); $("#vm").textContent = "";
+      try { if (!cache.has(id)) { b.disabled = true; b.textContent = "받는 중"; const r = await fetch(`https://script.google.com/macros/s/${T.api}/exec`, { method: "POST", body: JSON.stringify({ action: "voice", key: T.key, id: rid, q: +q }) }), j = await r.json();
+          if (!j.ok || !/^audio\//.test(j.mime)) throw 0; cache.set(id, `data:${j.mime};base64,${j.b64}`); }
+        player.src = cache.get(id); await player.play();
+      } catch { $("#vm").textContent = "녹음을 재생하지 못했습니다. 다시 눌러 보고, 안 되면 드라이브의 ‘영어 진단평가 말하기 녹음’ 폴더에서 들어 주세요."; }
+      b.disabled = false; b.textContent = "▶ 듣기"; });
   }
+  const player = new Audio();
+
+  /* ---------- 문항지 ---------- */
+  let sheet = "teacher";
+  function viewItems() {
+    const g = G(), t = TESTS[g], num = ["①", "②", "③", "④"];
+    const top = `<section class="panel no-print"><div class="seg" role="group" aria-label="문항지 종류"><button data-s="teacher" aria-pressed="${sheet === "teacher"}">교사용 (정답·대본·성취기준)</button><button data-s="student" aria-pressed="${sheet === "student"}">학생용 문항지</button></div>
+      <p>${esc(t.basis)}</p><p class="muted">20개 성취기준 가운데 문항으로 확인하기 어려운 태도·전략·매체 기준은 설문과 수업 관찰로 봅니다. 시간은 약 20분: 준비 2분 · 듣기 3분 · 읽기 4분 · 말하기 3분 · 쓰기 6분 · 설문 1분. 네 영역이 25점씩입니다.</p>
+      <p class="gap row"><button class="main" id="pr">${sheet === "teacher" ? "교사용" : "학생용"} 인쇄</button></p></section>`;
+    const mix = (it, i) => Logic.shuffle([0, 1, 2, 3], Logic.rngFrom(g * 1000 + i * 77));
+    const groups = [["L", "듣기", "선생님이 들려주는 말을 잘 듣고 답하세요. (두 번 들려줍니다)"], ["R", "읽기", "잘 읽고 답하세요."], ["W", "쓰기", "빈칸이나 줄에 쓰세요."], ["S", "말하기", "선생님과 함께 말합니다. 답을 쓰지 않아도 됩니다."]];
+    const stem = it => `${it.hint ? ` <span class="muted">(${esc(it.hint)})</span>` : ""}${it.pic ? `<div class="ppic">${it.pic}</div>` : ""}${it.text ? `<div class="stem2">${esc(it.text)}</div>` : ""}`;
+    app.innerHTML = top + (sheet === "teacher" ? `<section class="panel"><h2>${g}학년 영어 진단평가 (교사용)</h2><ol class="q-list">${t.items.map((it, i) => `<li><b>${esc(it.q)}</b> <span class="muted small">${AREAS[it.area]} · ${TIERS[it.lv]} · ${esc(it.skill)}</span>
+        <div class="small">[${it.std}] ${esc(STANDARDS[it.std])}</div>${it.say ? `<div>🔊 <span class="en">${esc(it.say.join("  "))}</span></div>` : ""}${stem(it)}
+        <div class="en">${it.type === "speak" ? `예시 답: <b>${esc(it.model)}</b>` : `정답: <b>${it.type === "choice" ? num[mix(it, i).indexOf(0)] + " " : ""}${esc(it.type === "type" ? it.ans.join(" / ") : key(it))}</b>`}</div></li>`).join("")}</ol></section>`
+      : `<section class="panel paper"><h2>${g}학년 영어 진단평가</h2><p class="who">${g}학년 (　　)반 (　　)번　이름 (　　　　　　　　)</p>
+        ${groups.map(([a, n, d]) => `<h3>${n} <span class="small muted">${d}</span></h3>${t.items.map((it, i) => it.area !== a ? "" : `<div class="pq"><b>${i + 1}. ${esc(it.q.replace(/놓으세요/, "쓰세요"))}</b>${stem(it)}
+          ${it.type === "choice" ? `<div class="popts en">${mix(it, i).map((x, y) => `<span>${num[y]} ${esc(it.opts[x])}</span>`).join("")}</div>` : it.type === "order" ? `<div class="en ptiles">${it.tiles.map(x => `<span>${esc(x)}</span>`).join("")}</div><div class="pline"></div>` : it.type === "type" ? `<div class="pline"></div>` : ""}</div>`).join("")}`).join("")}</section>`);
+    $$("[data-s]").forEach(b => b.onclick = () => { sheet = b.dataset.s; render(); }); $("#pr").onclick = () => print();
+  }
+  const key = it => it.type === "choice" ? it.opts[0] : it.type === "order" ? it.ans : it.ans[0];
 
   /* ---------- 예시 ---------- */
   function makeDemo() {
@@ -346,7 +399,8 @@
     for (let no = 1; no <= 26; no++) {
       const ab = rnd() * 1.05 + .1; k.roster.push({ no, name: `학생${no}`, sex: no % 2 ? "남" : "여", front: no === 7 || no === 18 });
       if (no === 23) continue;
-      const ans = items.map(it => rnd() < Math.max(.08, Math.min(.98, ab + (2 - it.lv) * .3 + .1)) ? (it.type === "choice" ? 0 : it.type === "order" ? it.ans : it.ans[0]) : it.type === "choice" ? Math.floor(rnd() * 4) || -1 : -1);
+      const ans = items.map(it => rnd() < Math.max(.08, Math.min(.98, ab + (2 - it.lv) * .3 + .1)) ? (it.type === "choice" ? 0 : it.type === "order" ? it.ans : it.type === "speak" ? "obs" : it.ans[0]) : it.type === "choice" ? Math.floor(rnd() * 4) || -1 : it.type === "speak" ? "obs" : -1);
+      k.speak[no] = [0, 1, 2].map(j => Math.max(0, Math.min(3, Math.round(ab * 3 + rnd() - .3 - j * .3))));
       rows.push(clean({ id: "demo-" + no, ts: Date.now() - no * 6e4, g: T.g, c: 1, no, name: `학생${no}`, m: Logic.mark(items, ans), ans, sv: [0, 1, 2].map(() => Math.floor(rnd() * 4)), memo: no === 12 ? "발표할 때 조금 떨려요." : "", sec: 500 + Math.floor(rnd() * 500) }));
     }
     k.avoid = [[3, 11]]; return { g: T.g, k, rows };
@@ -358,7 +412,7 @@
     $("#c").innerHTML = Array.from({ length: 15 }, (_, i) => `<option value="${i + 1}" ${i + 1 === T.c ? "selected" : ""}>${i + 1}반</option>`).join("");
     $("#c").disabled = $("#refresh").disabled = !!demo; $("#demo").textContent = demo ? "예시 끝내기" : "예시로 둘러보기"; $("#banner").hidden = !demo;
     $$("#tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.t === tab));
-    ({ setup: viewSetup, result: viewResult, seat: viewSeat, items: viewItems })[tab]();
+    ({ setup: viewSetup, result: viewResult, speak: viewSpeak, seat: viewSeat, items: viewItems })[tab]();
     if (msg) app.insertAdjacentHTML("afterbegin", `<p class="note" role="alert">${esc(msg)}</p>`);
   }
   $("#tabs").onclick = e => { const b = e.target.closest("button"); if (b) { tab = b.dataset.t; resetSeat(); msg = ""; render(); } };

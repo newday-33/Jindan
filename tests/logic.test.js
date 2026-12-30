@@ -1,38 +1,48 @@
 // 실행: node --test tests/logic.test.js
 const test = require("node:test"), assert = require("node:assert");
-const L = require("../logic.js"), { TESTS, AREAS } = require("../data.js");
+const L = require("../logic.js"), { TESTS, AREAS, STANDARDS } = require("../data.js");
 
-test("문항: 학년별 20개, 정답·보기·조각이 올바름", () => {
+test("문항: 영역별 개수, 정답·조각, 성취기준 연결", () => {
+  assert.equal(Object.keys(STANDARDS).length, 40);
   for (const g of [3, 4, 5, 6]) {
     const it = TESTS[g].items;
-    assert.equal(it.length, 20);
-    assert.deepEqual(["L", "R", "W"].map(a => it.filter(x => x.area === a).length), [8, 7, 5]);
+    assert.equal(it.map(x => x.area).join(""), "LLLLLRRRRRWWWWWSSS");
+    // 학년군: 3~5학년은 4영 중심(5학년 도전만 6영), 6학년은 6영
     it.forEach((x, i) => {
       const at = `${g}학년 ${i + 1}번`;
+      assert.ok(STANDARDS[x.std], at); assert.equal(x.std.slice(2, 4), "LR".includes(x.area) ? "01" : "02", at);
+      assert.equal(x.std[0], g === 6 || (g === 5 && x.lv === 3 && x.area !== "S") ? "6" : "4", at);
       assert.ok(AREAS[x.area] && [1, 2, 3].includes(x.lv) && x.skill && x.q, at);
       if (x.area === "L") assert.ok(x.say, at);
-      if (x.type === "choice") { assert.equal(x.opts.length, 4, at); assert.equal(new Set(x.opts).size, 4, at); }
-      if (x.type === "order") {
-        const join = x.ans.includes(" ") ? " " : "";
-        // 조각으로 정답을 만들 수 있고, 처음 순서가 정답이 아니어야 함
-        assert.notEqual(x.tiles.join(join), x.ans, at);
-        const flat = s => s.replace(/ /g, "").split("").sort().join("");
-        assert.equal(flat(x.tiles.join("")), flat(x.ans), at);
+      if (x.type === "choice") assert.equal(new Set(x.opts).size, 4, at);
+      if (x.type === "order") { // 정답이 되는 조각 조합은 하나뿐이어야 함
+        const need = x.n || x.tiles.length, join = x.ans.includes(" ") ? " " : ""; let ways = new Set();
+        const go = p => { if (p.length === need) { const s = p.map(k => x.tiles[k]).join(join); if (s === x.ans) ways.add([...p].sort().map(k => x.tiles[k]).join("|")); return; } x.tiles.forEach((_, k) => { if (!p.includes(k)) go([...p, k]); }); };
+        go([]); assert.equal(ways.size, 1, at); assert.notEqual(x.tiles.slice(0, need).join(join), x.ans, at);
       }
-      if (x.type === "type") assert.ok(L.isCorrect(x, x.ans[0]), at);
+      if (x.type === "type") x.ans.forEach(a => assert.ok(L.isCorrect(x, a), at));
+      if (x.type === "speak") assert.ok(x.rub.length === 4 && x.model && x.sec && x.say, at);
     });
   }
 });
-test("쓰기 채점은 대소문자·문장부호·줄임말을 너그럽게", () => {
-  const it = TESTS[5].items[19];
-  for (const a of ["It's Monday.", "it’s monday", "IT IS MONDAY!", "Today's Monday"]) assert.ok(L.isCorrect(it, a), a);
-  for (const a of ["", "Monday", "It's Sunday", undefined, -1]) assert.ok(!L.isCorrect(it, a), a);
+test("쓰기 채점: 너그러운 문항과 대문자·부호를 보는 문항", () => {
+  const zoo = TESTS[6].items[14], cap = TESTS[6].items[12];
+  for (const a of ["I went to the zoo.", "i went to the zoo", "We went to the zoo!"]) assert.ok(L.isCorrect(zoo, a), a);
+  for (const a of ["", "I go to the zoo.", undefined, -1, null]) assert.ok(!L.isCorrect(zoo, a), String(a));
+  for (const a of ["What is your name?", " What  is your name ? "]) assert.ok(L.isCorrect(cap, a), a);
+  for (const a of ["what is your name?", "What is your name", "What is your name.", null]) assert.ok(!L.isCorrect(cap, a), String(a));
+});
+test("네 영역 25점씩, 말하기 미채점이면 세 영역으로 환산", () => {
+  const it = TESTS[4].items, all = "1".repeat(15);
+  assert.equal(L.scoreOf(it, all, [3, 3, 3]).total, 100); assert.equal(L.scoreOf(it, all, [0, 0, 0]).total, 75);
+  assert.equal(L.scoreOf(it, all, [3, null, 3]).total, 100); assert.equal(L.scoreOf(it, all, [3, null, 3]).S, null);
+  assert.deepEqual(L.scoreOf(it, "111110000000000", [3, 0, 0]), { L: 100, R: 0, W: 0, S: 33, total: 33 });
 });
 test("결과 코드 왕복과 오타 감지", () => {
   const rnd = L.rngFrom(7), R = n => Math.floor(rnd() * n);
   let missed = 0;
   for (let i = 0; i < 3000; i++) {
-    const r = { g: 3 + R(4), c: 1 + R(31), no: 1 + R(63), m: Array.from({ length: 20 }, () => R(2)).join(""), sv: [R(4), R(4), R(4)] };
+    const r = { g: 3 + R(4), c: 1 + R(31), no: 1 + R(63), m: Array.from({ length: 15 }, () => R(2)).join(""), sv: [R(4), R(4), R(4)] };
     const code = L.encodeCode(r);
     assert.deepEqual(L.decodeCode(code.toLowerCase().replace("-", " ")), r);
     const p = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10][R(10)], ch = code[p] === "K" ? "M" : "K";

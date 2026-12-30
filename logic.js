@@ -1,7 +1,8 @@
 /* 채점 · 결과 코드 · 수준 구분 · 모둠/자리 배치 (화면과 분리된 계산만) */
 (function (root) {
   "use strict";
-  const N_ITEMS = 20;
+  const N_AUTO = 15, N_SPEAK = 3; // 듣기 5 · 읽기 5 · 쓰기 5 는 자동 채점, 말하기 3 은 선생님 채점
+  const autoItems = items => items.filter(it => it.type !== "speak"), speakItems = items => items.filter(it => it.type === "speak");
 
   /* ---------- 채점 ---------- */
   const normText = s => String(s || "").toLowerCase().replace(/[’‘`´]/g, "'")
@@ -12,28 +13,31 @@
   function isCorrect(item, ans) {
     if (item.type === "choice") return ans === 0;
     if (item.type === "order") return ans === item.ans;
+    if (item.exact) { const f = s => String(s ?? "").replace(/[’‘`´]/g, "'").replace(/？/g, "?").replace(/\s+/g, " ").replace(/ ([?.!])/g, "$1").trim(); return item.ans.some(a => f(a) === f(ans)); }
     return item.ans.some(a => normText(a) === normText(ans));
   }
-  const mark = (items, answers) => items.map((it, i) => isCorrect(it, answers[i]) ? "1" : "0").join("");
+  const mark = (items, answers) => autoItems(items).map((it, i) => isCorrect(it, answers[i]) ? "1" : "0").join("");
 
-  function scoreOf(items, marks) {
+  /* 네 영역 각 25점. 말하기(문항당 0~3점)가 아직 없으면 나머지 세 영역을 100점으로 환산 */
+  function scoreOf(items, marks, speak) {
     const s = { L: [0, 0], R: [0, 0], W: [0, 0] };
-    let sum = 0;
-    items.forEach((it, i) => { s[it.area][1]++; if (marks[i] === "1") { s[it.area][0]++; sum++; } });
-    const pct = a => Math.round(100 * s[a][0] / s[a][1]);
-    return { total: Math.round(100 * sum / items.length), L: pct("L"), R: pct("R"), W: pct("W") };
+    autoItems(items).forEach((it, i) => { s[it.area][1]++; if (marks[i] === "1") s[it.area][0]++; });
+    const r = a => s[a][0] / s[a][1], pen = (r("L") + r("R") + r("W")) / 3;
+    const ok = Array.isArray(speak) && speak.length === N_SPEAK && speak.every(v => v != null);
+    const sp = ok ? speak.reduce((a, b) => a + b, 0) / (3 * N_SPEAK) : null, p = x => Math.round(100 * x);
+    return { L: p(r("L")), R: p(r("R")), W: p(r("W")), S: ok ? p(sp) : null, total: ok ? p((pen * 3 + sp) / 4) : p(pen) };
   }
 
   /* ---------- 결과 코드 (전송 실패 때 손으로 옮기는 10글자) ---------- */
   const ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 헷갈리는 I O 0 1 제외, 32글자
-  const checksum = n => { let h = 5381n; while (n > 0n) { h = (h * 33n + (n & 31n)) % 2039n; n >>= 5n; } return h; };
+  const checksum = n => { let h = 5381n; while (n > 0n) { h = (h * 33n + (n & 31n)) % 65521n; n >>= 5n; } return h; };
   function encodeCode(r) {
     let n = BigInt(r.g - 3);
     n = (n << 5n) | BigInt(r.c);
     n = (n << 6n) | BigInt(r.no);
-    n = (n << 20n) | BigInt("0b" + r.m);
+    n = (n << 15n) | BigInt("0b" + r.m);
     r.sv.forEach(v => { n = (n << 2n) | BigInt(v); });
-    n = (n << 11n) | checksum(n);
+    n = (n << 16n) | checksum(n);
     let s = "";
     for (let i = 0; i < 10; i++) { s = ABC[Number(n & 31n)] + s; n >>= 5n; }
     return s.slice(0, 5) + "-" + s.slice(5);
@@ -43,11 +47,11 @@
     if (s.length !== 10) return null;
     let n = 0n;
     for (const ch of s) { const k = ABC.indexOf(ch); if (k < 0) return null; n = (n << 5n) | BigInt(k); }
-    const chk = n & 2047n; n >>= 11n;
+    const chk = n & 65535n; n >>= 16n;
     if (checksum(n) !== chk) return null;
     const take = b => { const v = Number(n & ((1n << BigInt(b)) - 1n)); n >>= BigInt(b); return v; };
     const sv = [take(2), take(2), take(2)].reverse();
-    const m = take(20).toString(2).padStart(N_ITEMS, "0");
+    const m = take(15).toString(2).padStart(N_AUTO, "0");
     const no = take(6), c = take(5), g = take(2) + 3;
     if (!no || !c) return null;
     return { g, c, no, m, sv };
@@ -216,7 +220,7 @@
     return out;
   }
 
-  const api = { N_ITEMS, LEVELS, SHAPES, MAX_SIDE, normText, isCorrect, mark, scoreOf, encodeCode, decodeCode, assignLevels, rngFrom, shuffle,
+  const api = { N_AUTO, N_SPEAK, autoItems, speakItems, LEVELS, SHAPES, MAX_SIDE, normText, isCorrect, mark, scoreOf, encodeCode, decodeCode, assignLevels, rngFrom, shuffle,
     free, nextId, nextGroup, addShape, preset, moveDesks, rotateDesks, renumber, makeSeating, checkSeating };
   if (typeof module !== "undefined") module.exports = api; else root.Logic = api;
 })(this);
